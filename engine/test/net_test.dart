@@ -48,13 +48,15 @@ Future<ServerSocket> web(List<String> answers, {int bite = 1 << 20, bool hangUp 
         heard?.add(got.substring(0, n));
         got = got.substring(n);
         final a = latin1.encode(left.removeAt(0));
-        busy = busy.then((_) async {
-          for (var i = 0; i < a.length; i += bite) {
-            c.add(a.sublist(i, (i + bite).clamp(0, a.length)));
-            if (bite < a.length) await c.flush();
-          }
-          if (hangUp) await c.close();
-        });
+        busy = busy
+            .then((_) async {
+              for (var i = 0; i < a.length; i += bite) {
+                c.add(a.sublist(i, (i + bite).clamp(0, a.length)));
+                if (bite < a.length) await c.flush();
+              }
+              if (hangUp) await c.close();
+            })
+            .catchError((_) {});
       }
     }, onError: (_) {});
     c.done.ignore();

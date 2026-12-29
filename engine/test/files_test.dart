@@ -145,7 +145,7 @@ void main() {
     await again.close();
     File('${dir.path}/T/mine').writeAsStringSync('x');
     await s.delete();
-    expect([for (final e in dir.listSync(recursive: true)) e.path.split('/').last], ['T', 'mine']);
+    expect([for (final e in dir.listSync(recursive: true)) e.path.split(Platform.pathSeparator).last], ['T', 'mine']);
   });
 
   test('names from a torrent stay in the folder and apart from each other', () {
@@ -159,7 +159,13 @@ void main() {
     ]);
     final s = TorrentStorage(t.info, dir.path);
     final paths = [for (var i = 0; i < 6; i++) s.pathOf(i)];
-    expect(paths.every((p) => p.startsWith('${dir.path}/T/') && !p.contains('..')), true, reason: '$paths');
+    expect(
+      paths.every(
+        (p) => p.startsWith('${dir.path}${Platform.pathSeparator}T${Platform.pathSeparator}') && !p.contains('..'),
+      ),
+      true,
+      reason: '$paths',
+    );
     expect(paths.map((p) => p.toLowerCase()).toSet().length, 6);
   });
 

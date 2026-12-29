@@ -164,7 +164,7 @@ class TorrentStorage {
         f.open = null;
         await o?.close();
         if (f.finished) {
-          await File(f.path).rename('${f.path}.part');
+          await renameFile(f.path, '${f.path}.part');
           f.finished = false;
         }
         final part = File(f.current);
@@ -193,16 +193,17 @@ class TorrentStorage {
       if (f.file.size == 0 && !exists(i)) create(i);
       if (!exists(i)) continue;
       final done = f.turn.then((_) async {
+        // two pieces that end together both come here, and the second finds it done
+        if (f.finished) return false;
         final o = await f.open;
         f.open = null;
         await o?.flush();
         await o?.close();
-        await File(f.current).rename(f.path);
-        f.finished = true;
+        await renameFile(f.current, f.path);
+        return f.finished = true;
       });
       f.turn = done.then((_) {}, onError: (_) {});
-      await done;
-      out.add(i);
+      if (await done) out.add(i);
     }
     return out;
   }

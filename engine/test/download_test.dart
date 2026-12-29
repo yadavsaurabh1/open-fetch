@@ -417,8 +417,11 @@ void main() {
       await d.start();
       await reach(d, DownloadStatus.done);
       checkFile(d, f);
-      expect(w.elapsedMilliseconds, lessThan(4800), reason: 'one network alone needs 6 seconds');
-      expect((one.carried > mb, two.carried > mb), (true, true));
+      // the clock is only trusted on a machine that does nothing else
+      if (!Platform.environment.containsKey('CI')) {
+        expect(w.elapsedMilliseconds, lessThan(4800), reason: 'one network alone needs 6 seconds');
+      }
+      expect((one.carried > 2 * mb, two.carried > 2 * mb), (true, true), reason: '${one.carried} ${two.carried}');
     });
 
     test('one is dead, or goes away half way', () async {

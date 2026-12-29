@@ -67,7 +67,13 @@ void main() {
   void check(Directory d, Map<String, Uint8List> files, {Iterable<String>? only}) {
     for (final e in files.entries) {
       if (only != null && !only.contains(e.key)) continue;
-      expect(equal(File('${d.path}/${e.key}').readAsBytesSync(), e.value), true, reason: e.key);
+      final f = File('${d.path}/${e.key}');
+      expect(
+        f.existsSync(),
+        true,
+        reason: '${e.key} is not among ${[for (final x in d.listSync(recursive: true)) x.path]}',
+      );
+      expect(equal(f.readAsBytesSync(), e.value), true, reason: e.key);
     }
   }
 
@@ -283,10 +289,13 @@ void main() {
       File('${b.path}/Album/mine.txt').writeAsStringSync('not part of the torrent');
       await c.remove(t, files: true);
       expect(tracker.of('stopped').where((x) => x.from.port == c.port), isNotEmpty);
-      expect(Directory(b.path).listSync(recursive: true).map((e) => e.path.substring(b.path.length)).toList(), [
-        '/Album',
-        '/Album/mine.txt',
-      ]);
+      expect(
+        Directory(b.path)
+            .listSync(recursive: true)
+            .map((e) => e.path.substring(b.path.length).replaceAll(r'\', '/'))
+            .toList(),
+        ['/Album', '/Album/mine.txt'],
+      );
       expect(state.listSync(), isEmpty);
       expect(c.torrents, isEmpty);
     });

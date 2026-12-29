@@ -1756,7 +1756,7 @@ class Core {
         } catch (_) {
           mark = 'bad';
         }
-        await f.rename('${f.path}.$mark');
+        await renameFile(f.path, '${f.path}.$mark');
       }
     } on FileSystemException {
       // the folder is gone or locked: the next look may work

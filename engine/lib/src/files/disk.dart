@@ -95,7 +95,12 @@ void _reserve(String path, int size) {
       throw FileSystemException('No room', path, OSError('The disk is full', Platform.isWindows ? 112 : 28));
   using((a) {
     try {
-      if (Platform.isWindows) return _sparse(path, a);
+      if (Platform.isWindows) {
+        // a sparse file takes no room yet, so nothing here would notice that it cannot fit
+        final free = freeSpace(File(path).parent.path);
+        if (free != null && free < size) full();
+        return _sparse(path, a);
+      }
       final open = _c
           .lookupFunction<
             Int32 Function(Pointer<Utf8>, Int32, VarArgs<(Int32,)>),
@@ -153,12 +158,27 @@ void _sparse(String path, Allocator a) {
   close(h);
 }
 
+/// Gives a file another name in the same place. On Windows a file that something else is looking at,
+/// a virus scanner right after the last write for one, cannot be renamed, so it is tried for a while.
+Future<void> renameFile(String from, String to) async {
+  for (var tries = 0; ; tries++) {
+    try {
+      await File(from).rename(to);
+      return;
+    } on FileSystemException catch (e) {
+      final code = e.osError?.errorCode;
+      if (!Platform.isWindows || tries >= 20 || code != 32 && code != 5) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  }
+}
+
 /// Moves a file, also to another disk, where it has to be copied first.
 Future<void> moveFile(String from, String to) async {
   if (from == to) return;
   Directory(File(to).parent.path).createSync(recursive: true);
   try {
-    await File(from).rename(to);
+    await renameFile(from, to);
   } on FileSystemException {
     try {
       await File(from).copy(to);

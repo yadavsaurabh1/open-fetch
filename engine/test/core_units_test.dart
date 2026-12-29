@@ -26,28 +26,30 @@ import 'package:test/test.dart';
 
 Uint8List b(String s) => utf8.encode(s);
 
+final root = Platform.isWindows ? r'C:\of' : '/of';
+
 void main() {
   group('settings', () {
     test('defaults are fine and survive saving', () {
-      final s = Settings('/tmp/d')
+      final s = Settings(root)
         ..rules = [Schedule(from: 60, to: 120, down: 5)]
-        ..folders = {'video': '/tmp/v'}
+        ..folders = {'video': '$root${Platform.pathSeparator}v'}
         ..ratio = 1.5;
       expect(s.check(), null);
-      final back = Settings.fromJson(jsonDecode(jsonEncode(s.toJson())) as Map<String, dynamic>, '/other');
+      final back = Settings.fromJson(jsonDecode(jsonEncode(s.toJson())) as Map<String, dynamic>, '${root}2');
       expect(jsonEncode(back.toJson()), jsonEncode(s.toJson()));
-      expect(Settings.fromJson({}, '/x').check(), null, reason: 'an empty file gives the defaults');
+      expect(Settings.fromJson({}, root).check(), null, reason: 'an empty file gives the defaults');
     });
 
     test('nonsense is refused with words', () {
       expect((Settings('relative')).check(), contains('folder'));
-      expect((Settings('/a')..conns = 0).check(), contains('Connections'));
-      expect((Settings('/a')..active = 99).check(), contains('at a time'));
-      expect((Settings('/a')..warpAddress = 'nowhere').check(), contains('WARP'));
-      expect((Settings('/a')..warpTorrents = Warp.fallback).check(), contains('Torrents'));
-      expect((Settings('/a')..encryption = 'maybe').check(), contains('encryption'));
-      expect((Settings('/a')..rules = [Schedule(from: 1440)]).check(), contains('schedule'));
-      expect((Settings('/a')..down = -1).check(), contains('negative'));
+      expect((Settings(root)..conns = 0).check(), contains('Connections'));
+      expect((Settings(root)..active = 99).check(), contains('at a time'));
+      expect((Settings(root)..warpAddress = 'nowhere').check(), contains('WARP'));
+      expect((Settings(root)..warpTorrents = Warp.fallback).check(), contains('Torrents'));
+      expect((Settings(root)..encryption = 'maybe').check(), contains('encryption'));
+      expect((Settings(root)..rules = [Schedule(from: 1440)]).check(), contains('schedule'));
+      expect((Settings(root)..down = -1).check(), contains('negative'));
     });
 
     test('the schedule: days, past midnight, first entry wins', () {
@@ -57,7 +59,7 @@ void main() {
         down: 100,
         days: [false, true, false, false, false, false, false],
       );
-      final s = Settings('/a')
+      final s = Settings(root)
         ..down = 7
         ..rules = [night, Schedule(from: 0, to: 12 * 60, pause: true), Schedule(on: false, from: 0, to: 1439, down: 1)];
       // 4 Jan 2027 is a Monday

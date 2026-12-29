@@ -126,6 +126,8 @@ class SocksServer {
         }
         if (limit.limited) await c.flush();
       }
+      // what is still on its way must arrive before the line is cut
+      await c.flush();
     } catch (_) {
       // one side went away
     }

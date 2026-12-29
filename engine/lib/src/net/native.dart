@@ -73,6 +73,8 @@ int _family(InternetAddress a) => a.type == InternetAddressType.IPv4 ? 2 : (_app
 
 /// Where the system would send from to reach [to], or null without a way there. Sends nothing.
 InternetAddress? sourceFor(InternetAddress to) => using((a) {
+  // Windows has other names for these calls, and its networks are listed without them
+  if (Platform.isWindows) return null;
   final fd = _socket(_family(to), 2, 0);
   if (fd < 0) return null;
   try {

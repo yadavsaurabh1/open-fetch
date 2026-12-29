@@ -194,7 +194,8 @@ void main() {
     await reach(c, id, 'running');
     await c.setSettings(Settings(files.path)..rules = [Schedule(from: 0, to: 1439, pause: true)]);
     await waits(c, id, 'schedule');
-    expect((c.item(id).status, c.item(id).want), ('paused', true));
+    await until('it has stopped', () => c.item(id).status == 'paused');
+    expect(c.item(id).want, true);
     await until('the server is left alone', () => f.open == 0);
   });
 

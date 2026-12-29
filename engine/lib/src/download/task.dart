@@ -596,6 +596,7 @@ class Download {
     Fault? f;
     try {
       if (known) await _reopen(r);
+      if (r.stopped) return;
       r.timer = Timer.periodic(const Duration(milliseconds: 200), (_) => _tick(r));
       _tick(r);
       f = await r.over.future;
@@ -630,7 +631,10 @@ class Download {
     if (!resumable && got > 0 || size < 0 && got > 0) {
       throw const _Halt(Fault(Fault.noResume, 'This server can only send the file from the start'));
     }
-    r.file = await f.open(mode: FileMode.append);
+    final opened = await f.open(mode: FileMode.append);
+    // paused while it was opening: a handle left open would keep the file from being renamed
+    if (r.stopped) return opened.close();
+    r.file = opened;
     _plan(r);
   }
 
@@ -974,7 +978,12 @@ class Download {
       } else if (_ending.isEmpty) {
         File(path).createSync();
       }
-      r.file = await File(path).open(mode: FileMode.append);
+      final opened = await File(path).open(mode: FileMode.append);
+      if (r.stopped) {
+        await opened.close();
+      } else {
+        r.file = opened;
+      }
       known = true;
       _say('info', '$name, ${size < 0 ? 'size unknown' : '$size bytes'}${resumable ? '' : ', cannot be resumed'}');
       _plan(r);
@@ -1060,7 +1069,7 @@ class Download {
         File('$dir$sep$fresh').deleteSync();
         name = fresh;
       }
-      await File(from).rename('$dir$sep$name');
+      await renameFile(from, '$dir$sep$name');
     }
     status = DownloadStatus.done;
     finished = DateTime.now().millisecondsSinceEpoch;

@@ -304,7 +304,7 @@ void main() {
       expect(states['http:fake'], 'unregistered torrent');
       expect(states['udp:fake'], 'unregistered torrent');
       expect(states['udp:127.0.0.1'], 'No answer');
-      expect(states['http:127.0.0.1'], 'Connection refused');
+      expect(states['http:127.0.0.1'], contains('refused'));
       expect(states['udp:no-such-host.invalid'], contains('no-such-host.invalid'));
       expect(us.trackers.all.length, 5);
       tracker

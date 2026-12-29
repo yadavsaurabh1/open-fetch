@@ -104,10 +104,12 @@ void main() {
       await c.close();
     }
     cores.clear();
-    for (final s in closers) {
+    // last in, first out: a folder can only go once the program that reads it has
+    final all = closers.reversed.toList();
+    closers.clear();
+    for (final s in all) {
       await s();
     }
-    closers.clear();
     state.deleteSync(recursive: true);
     files.deleteSync(recursive: true);
   });
@@ -175,7 +177,7 @@ void main() {
   });
 
   test('the slow set of limits wins over the schedule, except where the schedule pauses', () {
-    final s = Settings('/x')
+    final s = Settings(Platform.isWindows ? r'C:\x' : '/x')
       ..down = 5000
       ..up = 700
       ..slowDown = 100
@@ -188,12 +190,15 @@ void main() {
     expect((l.down, l.up, l.slow), (100, 10, true));
     expect(s.at(DateTime(2027, 1, 4, 1, 30)).down, 100);
     expect(s.at(DateTime(2027, 1, 4, 0, 30)).paused, true);
-    final back = Settings.fromJson(jsonDecode(jsonEncode(s.toJson())) as Map<String, dynamic>, '/x');
+    final back = Settings.fromJson(
+      jsonDecode(jsonEncode(s.toJson())) as Map<String, dynamic>,
+      Platform.isWindows ? r'C:\x' : '/x',
+    );
     expect((back.slow, back.slowDown, back.slowUp), (true, 100, 10));
   });
 
   test('settings that are refused', () {
-    Settings s() => Settings('/x');
+    Settings s() => Settings(Platform.isWindows ? r'C:\x' : '/x');
     expect((s()..proxyKind = 'socks5').check(), contains('address'));
     expect(
       (s()
@@ -433,8 +438,12 @@ void main() {
       // files that were just written are left for the next look
       await until('it is picked up', () => c.items.isNotEmpty, seconds: 15);
       final id = c.items.single.id;
-      await until('both are marked', () => File('${watch.path}${sep}junk.torrent.bad').existsSync());
-      expect(File('${watch.path}${sep}t.torrent.added').existsSync(), true);
+      await until(
+        'both are marked',
+        () =>
+            File('${watch.path}${sep}junk.torrent.bad').existsSync() &&
+            File('${watch.path}${sep}t.torrent.added').existsSync(),
+      );
       expect(File('${watch.path}${sep}left.txt').existsSync(), true);
       expect(watch.listSync().length, 3);
       expect([
