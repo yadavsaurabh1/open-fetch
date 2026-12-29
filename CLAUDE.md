@@ -70,7 +70,18 @@ links caught from the browser).
 - `docs/FEATURES.md` is the feature plan with what is there, what is partly there and what was never tried for real.
 - Android side: `Bridge.kt` owns the Flutter engine for the whole process, so downloads go on when the window is gone.
 - Tests that wait (some take 30 s on purpose) fail when this Mac goes to sleep on battery. Run them under `caffeinate -i`.
-- `.github/workflows/build.yml`: engine tests and builds for all four platforms. Never run yet.
+  The tests that drive the app stand still when the display sleeps (after 5 minutes here): run those under `caffeinate -d -i`.
+- `.github/workflows/release.yml` (after OpenAir's): engine tests on three systems, the four packaged builds, a signed
+  `latest.json`, and a GitHub release when a `v*` tag is pushed. Nothing is released while an engine test fails.
+  Secrets it wants: `OPENFETCH_UPDATE_KEY` (signs the update list; public half in `engine/lib/src/core/update.dart`),
+  `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+  The keys themselves are in `/Users/chiku/openfetch-keys`, outside the repo. Losing them means no more updates
+  to copies that are already installed.
+- Updates: `engine/lib/src/core/update.dart` fetches and checks, `lib/core/updates.dart` puts the package in place
+  per platform, `tools/openfetch.iss`, `tools/make_dmg.sh`, `tools/make_appimage.sh`, `linux/packaging/` make the packages.
+  A build without `--dart-define=OPENFETCH_VERSION=x.y.z` never updates itself. `OPENFETCH_UPDATES=<url>` points a
+  test build at another place; the list there still has to carry the real signature.
 
-Tested on this Mac and on the Android emulator only. Nothing has run on Windows or Linux, against a real torrent
-swarm, through a real WARP, or over two real networks at once.
+Tested on this Mac and on the Android emulator. On Windows and Linux only the engine's tests have run, on GitHub
+(29 Dec); the app itself, its installers and its updates were never started there. Nothing has run against a real
+torrent swarm, through a real WARP, or over two real networks at once.

@@ -171,8 +171,8 @@ void main() {
   });
 
   test('a torrent is announced once per interval however often it is asked', () async {
-    final (a, _) = await node(1111, every: const Duration(milliseconds: 800));
-    final (_, gotB) = await node(2222, every: const Duration(milliseconds: 800));
+    final (a, _) = await node(1111, every: Duration(milliseconds: 800 * slow));
+    final (_, gotB) = await node(2222, every: Duration(milliseconds: 800 * slow));
     for (var i = 0; i < 5; i++) {
       a.announce([hash(1)]);
       await wait(40);
@@ -215,10 +215,12 @@ void main() {
   });
 
   test('a port that cannot be opened gives a client that does nothing and says why', () async {
-    final taken = [
-      for (final any in [InternetAddress.anyIPv4, InternetAddress.anyIPv6])
-        await RawDatagramSocket.bind(any, gport, reuseAddress: false),
-    ];
+    final taken = [await RawDatagramSocket.bind(InternetAddress.anyIPv4, gport, reuseAddress: false)];
+    try {
+      taken.add(await RawDatagramSocket.bind(InternetAddress.anyIPv6, gport, reuseAddress: false));
+    } on SocketException {
+      // on Linux the first one holds the port for both kinds of address
+    }
     addTearDown(() {
       for (final s in taken) {
         s.close();

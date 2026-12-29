@@ -290,6 +290,14 @@ Future<void> _run(List<Object?> args) async {
         // Android tells us what it has: there the system cannot be asked from here
         androidNetworks = [for (final n in a['list'] as List) _network((n as Map).cast())];
         return core.networksChanged();
+      case 'updatesFrom':
+        // a test build of the app asks somewhere else; the signature still has to fit
+        core.updates.source = '${a['source']}';
+        return null;
+      case 'checkUpdate':
+        return core.checkUpdate();
+      case 'getUpdate':
+        return core.getUpdate('${a['kind']}');
       case 'getTool':
         return core.getTool('${a['name']}');
       case 'tools':

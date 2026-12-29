@@ -48,6 +48,7 @@ import 'awake.dart';
 import 'rss.dart';
 import 'settings.dart';
 import 'store.dart';
+import 'update.dart';
 
 /// Thrown by [Core.add] when the same thing is in the list already.
 class Twice implements Exception {
@@ -923,6 +924,29 @@ class Core {
     final path = findProgram(name, extra: ['$dir${Platform.pathSeparator}tools']);
     _programs[name] = (ticks() + 30000, path);
     return path;
+  }
+
+  // --- updates of the app itself ---
+
+  late final updates = Updates(
+    _path('updates'),
+    (link, {most = 1 << 20, timeout = const Duration(seconds: 30)}) => _fetch(link, most: most, timeout: timeout),
+  );
+
+  /// The newest release: its version and the size of each kind of package.
+  Future<Map<String, Object?>> checkUpdate() => _updating(updates.check);
+
+  /// Fetches the newest release's package for this system, checked against the signed list.
+  Future<String> getUpdate(String kind) => _updating(() => updates.fetch(kind));
+
+  Future<T> _updating<T>(Future<T> Function() what) async {
+    try {
+      return await what();
+    } on UpdateProblem catch (e) {
+      throw Refused(e.text);
+    } catch (e) {
+      throw Refused('The update could not be fetched: ${_words(e)}');
+    }
   }
 
   /// Where yt-dlp is published by its makers.

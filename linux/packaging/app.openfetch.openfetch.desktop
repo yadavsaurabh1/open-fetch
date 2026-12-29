@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=OpenFetch
+GenericName=Download Manager
+Comment=Downloads and torrents in one place
+Exec="@EXEC@" %U
+Icon=app.openfetch.openfetch
+Terminal=false
+Categories=Network;FileTransfer;P2P;
+Keywords=download;torrent;magnet;bittorrent;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
+StartupWMClass=app.openfetch.openfetch
+StartupNotify=true

@@ -3,6 +3,23 @@
 A download manager and torrent client in one app, for Android, Windows, macOS and Linux.
 The engine is written in Dart from scratch and lives in `engine/`.
 
+## Install
+
+Every release on the [releases page](https://github.com/yadavsaurabh1/open-fetch/releases) has:
+
+- **macOS**: `OpenFetch-<version>-macos.dmg`. Open it and drag OpenFetch to Applications. It is not signed with an Apple
+  developer key, so the first time, right-click the app and choose Open.
+- **Windows**: `OpenFetch-Setup.exe`. Installs for your user, no administrator needed.
+- **Linux**: `OpenFetch-<version>-linux-x86_64.AppImage` (make it executable and run it), or the `.tar.gz`: unpack it and
+  run `./install.sh`, which puts it in `~/.local/opt/openfetch` with a launcher in the app menu.
+- **Android**: `OpenFetch-<version>-android-arm64-v8a.apk` for almost every phone, `universal` if unsure.
+
+After that OpenFetch updates itself. It asks GitHub for the newest release a few times a day and only takes a package
+whose list is signed by the release run and whose checksum fits. Small fixes go in by themselves when nothing is
+downloading; bigger ones ask first. Both can be switched off under Settings, About.
+
+## Build it yourself
+
 - `flutter run -d macos` starts the app.
 - `cd engine && dart test --exclude-tags bench` runs the engine's tests.
 - `docs/FEATURES.md` lists what is there and what is planned.

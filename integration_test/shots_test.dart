@@ -24,6 +24,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:openfetch/core/updates.dart';
 import 'package:openfetch/core/app.dart';
 import 'package:openfetch/main.dart';
 
@@ -173,6 +174,24 @@ void main() {
             await t.pump(const Duration(milliseconds: 600));
             await t.pump(const Duration(milliseconds: 600));
           }
+        }
+
+        // an update that asks. It only shows in a build that knows its version:
+        // --dart-define=OPENFETCH_VERSION=0.1.0 --dart-define=OPENFETCH_UPDATES=http://127.0.0.1:9/none
+        if (updatesItself) {
+          app
+            ..update = {
+              'version': '9.0.0',
+              'sizes': {updateKind(): 24 << 20},
+            }
+            ..updatePrompt = '9.0.0'
+            ..poke();
+          await t.pump(const Duration(milliseconds: 600));
+          await t.pump(const Duration(milliseconds: 600));
+          await shot(t, '${tag}_9_update');
+          app.dismissUpdate(skip: false);
+          await t.pump(const Duration(milliseconds: 600));
+          await t.pump(const Duration(milliseconds: 600));
         }
 
         app

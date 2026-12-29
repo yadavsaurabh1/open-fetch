@@ -206,7 +206,7 @@ class Desk with TrayListener {
   }
 
   static String get _desktopFile =>
-      '${Platform.environment['XDG_DATA_HOME'] ?? '${Platform.environment['HOME']}/.local/share'}/applications/openfetch.desktop';
+      '${Platform.environment['XDG_DATA_HOME'] ?? '${Platform.environment['HOME']}/.local/share'}/applications/app.openfetch.openfetch.desktop';
 
   /// Whether a click on a magnet link somewhere else opens this app. Null when that cannot be told.
   static Future<bool?> opensMagnets() async {
@@ -217,7 +217,7 @@ class Desk with TrayListener {
         return r.exitCode == 0 && '${r.stdout}'.toLowerCase().contains(Platform.resolvedExecutable.toLowerCase());
       }
       final r = await Process.run('xdg-mime', ['query', 'default', 'x-scheme-handler/magnet']);
-      return r.exitCode == 0 && '${r.stdout}'.trim() == 'openfetch.desktop';
+      return r.exitCode == 0 && '${r.stdout}'.trim() == 'app.openfetch.openfetch.desktop';
     } on Exception {
       return null;
     }
@@ -227,7 +227,7 @@ class Desk with TrayListener {
   /// for the user when the system does not go along.
   static Future<void> openMagnets() async {
     Never no(Object why) => throw FormatException('The system did not take the change: $why');
-    final exe = Platform.resolvedExecutable;
+    final exe = _program;
     try {
       if (Platform.isMacOS) {
         final problem = await _native.invokeMethod<String>('openMagnets');
@@ -255,12 +255,14 @@ class Desk with TrayListener {
       } else {
         final f = File(_desktopFile)..parent.createSync(recursive: true);
         f.writeAsStringSync(
-          '[Desktop Entry]\nType=Application\nName=OpenFetch\nComment=Downloads and torrents\n'
-          'Exec="$exe" %U\nTerminal=false\nCategories=Network;FileTransfer;P2P;\n'
-          'MimeType=x-scheme-handler/magnet;application/x-bittorrent;\n',
+          '[Desktop Entry]\nType=Application\nName=OpenFetch\nGenericName=Download Manager\n'
+          'Comment=Downloads and torrents in one place\nExec="$exe" %U\nIcon=app.openfetch.openfetch\n'
+          'Terminal=false\nCategories=Network;FileTransfer;P2P;\n'
+          'MimeType=x-scheme-handler/magnet;application/x-bittorrent;\n'
+          'StartupWMClass=app.openfetch.openfetch\nStartupNotify=true\n',
         );
         for (final kind in ['x-scheme-handler/magnet', 'application/x-bittorrent']) {
-          final r = await Process.run('xdg-mime', ['default', 'openfetch.desktop', kind]);
+          final r = await Process.run('xdg-mime', ['default', 'app.openfetch.openfetch.desktop', kind]);
           if (r.exitCode != 0) no('${r.stderr}'.trim());
         }
       }
@@ -271,8 +273,12 @@ class Desk with TrayListener {
     }
   }
 
-  static void _setup() =>
-      launchAtStartup.setup(appName: 'OpenFetch', appPath: Platform.resolvedExecutable, args: const ['--hidden']);
+  /// The file that starts the app. An AppImage runs from a folder that is gone afterwards, so there it
+  /// is the AppImage itself.
+  static String get _program =>
+      (Platform.isLinux ? Platform.environment['APPIMAGE'] : null) ?? Platform.resolvedExecutable;
+
+  static void _setup() => launchAtStartup.setup(appName: 'OpenFetch', appPath: _program, args: const ['--hidden']);
 
   static Future<bool> startsWithSystem() async {
     try {

@@ -22,6 +22,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -66,12 +67,42 @@ object Bridge {
                     "downloads" -> r.success(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path)
                     "ownFiles" -> r.success(app.getExternalFilesDir(null)?.path)
                     "askRights" -> { activity?.askRights(); r.success(null) }
+                    "install" -> { install(call.argument<String>("path") ?: ""); r.success(null) }
                     else -> r.notImplemented()
                 }
             }
         }
         held = e
         return e
+    }
+
+    // Hands a downloaded update to the system's installer. Its answer comes to InstallResult.
+    private fun install(path: String) {
+        Thread {
+            try {
+                val file = java.io.File(path)
+                val installer = app.packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                params.setAppPackageName(app.packageName)
+                if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                val id = installer.createSession(params)
+                installer.openSession(id).use { s ->
+                    s.openWrite("openfetch", 0, file.length()).use { out ->
+                        file.inputStream().use { it.copyTo(out) }
+                        s.fsync(out)
+                    }
+                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                    val result = PendingIntent.getBroadcast(app, id, Intent(app, InstallResult::class.java), flags)
+                    s.commit(result.intentSender)
+                }
+            } catch (e: Exception) {
+                installFailed(e.message ?: "The update could not be handed to Android")
+            }
+        }.start()
+    }
+
+    fun installFailed(why: String) {
+        main.post { channel?.invokeMethod("installFailed", why) }
     }
 
     // A link that was opened or shared. Before the Dart side has asked for the first one it waits here.

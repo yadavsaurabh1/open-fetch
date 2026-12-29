@@ -33,6 +33,7 @@ import 'networks.dart';
 import 'parts.dart';
 import 'settings.dart';
 import 'theme.dart';
+import 'update.dart';
 
 const _pages = [
   ('Downloads', Icons.south_rounded),
@@ -83,6 +84,17 @@ class _ShellState extends State<Shell> {
       if (mounted) say(context, n);
     });
     _finished = app.finished.stream.listen(_whenDone);
+    app.addListener(_askAboutUpdate);
+  }
+
+  bool _asking = false;
+
+  Future<void> _askAboutUpdate() async {
+    final v = app.updatePrompt;
+    if (v == null || _asking || !mounted) return;
+    _asking = true;
+    await showDialog<void>(context: context, barrierDismissible: false, builder: (_) => UpdatePrompt(app, v));
+    _asking = false;
   }
 
   static const _doneNames = {
@@ -218,6 +230,7 @@ class _ShellState extends State<Shell> {
 
   @override
   void dispose() {
+    app.removeListener(_askAboutUpdate);
     _links?.cancel();
     _notes?.cancel();
     _finished?.cancel();

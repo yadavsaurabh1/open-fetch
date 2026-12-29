@@ -18,4 +18,5 @@
 library;
 
 export 'src/core/host.dart' show Engine, EngineError;
+export 'src/core/update.dart' show Updates, isNewer;
 export 'src/files/names.dart' show expandNumbers;

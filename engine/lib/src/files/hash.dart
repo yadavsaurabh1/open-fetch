@@ -30,6 +30,7 @@ abstract class Hasher {
     'md5' => _Md5(),
     'sha1' => _Sha1(),
     'sha256' => _Sha256(),
+    'sha512' => _Sha512(),
     _ => null,
   };
 
@@ -59,7 +60,9 @@ abstract class Hasher {
 
   Uint8List close() {
     final bits = _length * 8;
-    final pad = Uint8List((_fill < 56 ? 56 : 120) - _fill + 8)..[0] = 0x80;
+    // the length goes at the end of a block, in 8 bytes, or 16 for the wide kind
+    final room = _blockSize - _blockSize ~/ 8;
+    final pad = Uint8List((_fill < room ? room : room + _blockSize) - _fill + _blockSize ~/ 8)..[0] = 0x80;
     ByteData.sublistView(pad).setUint64(pad.length - 8, bits, _bigEndian ? Endian.big : Endian.little);
     add(pad);
     return _result();
@@ -299,6 +302,81 @@ final _k5 = [
   0x4e0811a1,
   0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
 ];
+
+/// The numbers SHA-512 is built on are the first 64 bits after the point of the square roots (to start
+/// from) and the cube roots (one for each round) of the first primes. They are worked out here
+/// once instead of being written down.
+final (List<int>, List<int>) _wide = () {
+  final primes = <int>[];
+  for (var n = 2; primes.length < 80; n++) {
+    if (primes.every((p) => n % p != 0)) primes.add(n);
+  }
+  BigInt root(BigInt x, int k) {
+    var r = BigInt.one << (x.bitLength ~/ k + 1);
+    for (;;) {
+      final next = (r * BigInt.from(k - 1) + x ~/ r.pow(k - 1)) ~/ BigInt.from(k);
+      if (next >= r) return r;
+      r = next;
+    }
+  }
+
+  int part(int p, int k) => root(BigInt.from(p) << (64 * k), k).toSigned(64).toInt();
+  return ([for (final p in primes.take(8)) part(p, 2)], [for (final p in primes) part(p, 3)]);
+}();
+
+int _ror64(int x, int n) => (x >>> n) | (x << (64 - n));
+
+class _Sha512 extends Hasher {
+  final _h = List.of(_wide.$1);
+  final _w = Int64List(80);
+  _Sha512() : super._(128, true);
+
+  @override
+  void _round(ByteData d, int at) {
+    final w = _w, k = _wide.$2;
+    for (var i = 0; i < 16; i++) {
+      w[i] = d.getInt64(at + i * 8);
+    }
+    for (var i = 16; i < 80; i++) {
+      final x = w[i - 15], y = w[i - 2];
+      w[i] =
+          w[i - 16] +
+          (_ror64(x, 1) ^ _ror64(x, 8) ^ (x >>> 7)) +
+          w[i - 7] +
+          (_ror64(y, 19) ^ _ror64(y, 61) ^ (y >>> 6));
+    }
+    var a = _h[0], b = _h[1], c = _h[2], e0 = _h[3], e = _h[4], f = _h[5], g = _h[6], h = _h[7];
+    for (var i = 0; i < 80; i++) {
+      final t1 = h + (_ror64(e, 14) ^ _ror64(e, 18) ^ _ror64(e, 41)) + ((e & f) ^ (~e & g)) + k[i] + w[i];
+      final t2 = (_ror64(a, 28) ^ _ror64(a, 34) ^ _ror64(a, 39)) + ((a & b) ^ (a & c) ^ (b & c));
+      h = g;
+      g = f;
+      f = e;
+      e = e0 + t1;
+      e0 = c;
+      c = b;
+      b = a;
+      a = t1 + t2;
+    }
+    _h[0] += a;
+    _h[1] += b;
+    _h[2] += c;
+    _h[3] += e0;
+    _h[4] += e;
+    _h[5] += f;
+    _h[6] += g;
+    _h[7] += h;
+  }
+
+  @override
+  Uint8List _result() {
+    final out = ByteData(64);
+    for (var i = 0; i < 8; i++) {
+      out.setInt64(i * 8, _h[i]);
+    }
+    return out.buffer.asUint8List();
+  }
+}
 
 class _Md5 extends Hasher {
   final _h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];

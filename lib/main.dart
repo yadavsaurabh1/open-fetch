@@ -45,6 +45,13 @@ Future<void> main(List<String> args) async {
     if (await Desk.handOver(stateDir, given)) exit(0);
     desk = Desk(app, () => _quit(app, desk));
     await desk.open(stateDir);
+    app
+      ..leave = () async {
+        await windowManager.hide();
+        await app.close();
+        await desk?.close();
+      }
+      ..hidden = () async => !await windowManager.isVisible();
     await windowManager.ensureInitialized();
     final hidden = args.contains('--hidden');
     await windowManager.waitUntilReadyToShow(

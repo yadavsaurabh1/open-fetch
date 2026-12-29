@@ -25,6 +25,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../ui/format.dart';
 import 'system.dart';
+import 'updates.dart';
 
 typedef Json = Map<String, Object?>;
 
@@ -57,6 +58,11 @@ class App extends ChangeNotifier {
     'notify': true,
     'tray': true,
     'toTray': false,
+    'updates': true,
+    'autoUpdate': true,
+    'skipUpdate': '',
+    'triedUpdate': '',
+    'updateReady': '',
   };
   File? _lookFile;
 
@@ -123,6 +129,7 @@ class App extends ChangeNotifier {
       ready = true;
       if (Platform.isAndroid) await _android();
       _watchClipboard();
+      unawaited(_startUpdates());
       for (final a in args) {
         _fromOutside(a);
       }
@@ -160,6 +167,8 @@ class App extends ChangeNotifier {
         _hand((call.arguments as Map).cast());
       } else if (call.method == 'all') {
         await _engine?.call<Object?>('wantAll', {'run': call.arguments == true});
+      } else if (call.method == 'installFailed') {
+        _installOver('${call.arguments ?? ''}');
       }
     });
     await _channel.invokeMethod<void>('askRights');
@@ -422,6 +431,7 @@ class App extends ChangeNotifier {
 
   void _afterState() {
     _events();
+    if (_package != null) unawaited(_installQuietly());
     if (!Platform.isAndroid) return;
     final busy = rows
         .where((r) => const {'running', 'downloading', 'metadata', 'checking', 'seeding'}.contains(r['status']))
@@ -495,7 +505,179 @@ class App extends ChangeNotifier {
     notifyListeners();
   }
 
+  // --- updates ---
+
+  /// The newest release as of the last look: its version and the size of each package.
+  Json? update;
+
+  /// The version the update window is asking about, if it is open.
+  String? updatePrompt;
+  bool checkingUpdate = false, installing = false;
+  String installLine = '';
+
+  /// Set by the window's owner: saves and closes everything, so that the app can be replaced.
+  Future<void> Function()? leave;
+
+  /// Whether the window is out of sight. A small update only goes in then, or right after a start
+  /// that found it fetched already.
+  Future<bool> Function()? hidden;
+  String _snoozed = '';
+  String? _package;
+  bool _quietly = false, _fresh = false;
+  Timer? _updateTimer;
+
+  /// The version of a release that is newer than this copy, if one is known.
+  String? get newVersion {
+    final v = update?['version'];
+    return v is String && updatesItself && isNewer(v, appVersion) ? v : null;
+  }
+
+  /// How much this copy downloads to update, in bytes.
+  int? get updateSize => (update?['sizes'] as Map?)?[updateKind()] as int?;
+
+  bool get _downloading =>
+      rows.any((r) => const {'running', 'downloading', 'metadata', 'checking'}.contains(r['status']));
+
+  // Android asks its user for every install, so nothing goes in quietly there. Neither does an
+  // update that was put in before and left this copy as old as it was.
+  bool _small(String v) =>
+      look['autoUpdate'] != false && !Platform.isAndroid && isSmallUpdate(v, appVersion) && look['triedUpdate'] != v;
+
+  Future<void> _startUpdates() async {
+    if (!updatesItself) return;
+    try {
+      if (updateSource.isNotEmpty) await ask<Object?>('updatesFrom', {'source': updateSource});
+    } on EngineError {
+      return;
+    }
+    // a package that was fetched last time goes in before anything is started
+    final waiting = _fresh = look['updateReady'] != '' && isNewer('${look['updateReady']}', appVersion);
+    _updateTimer = Timer(Duration(seconds: waiting ? 1 : 20), () {
+      if (look['updates'] != false) _lookForUpdate();
+      Timer(const Duration(minutes: 1), () => _fresh = false);
+      _updateTimer = Timer.periodic(const Duration(hours: 6), (_) {
+        if (look['updates'] != false) _lookForUpdate();
+      });
+    });
+  }
+
+  Future<void> _lookForUpdate() async {
+    try {
+      update = (await ask<Map>('checkUpdate')).cast();
+    } on EngineError {
+      // no way out right now: the next look is in a few hours
+      return;
+    }
+    final v = newVersion;
+    if (v == null || installing) return;
+    if (!_small(v)) {
+      if (v != look['skipUpdate'] && v != _snoozed && updatePrompt == null) updatePrompt = v;
+      notifyListeners();
+      return;
+    }
+    try {
+      _package = await ask<String>('getUpdate', {'kind': updateKind()});
+      if (look['updateReady'] != v) setLook('updateReady', v);
+    } on EngineError {
+      return;
+    }
+    await _installQuietly();
+  }
+
+  /// A small update goes in when it is in nobody's way: nothing is coming in, and the window is
+  /// closed or the app has only just started.
+  Future<void> _installQuietly() async {
+    final v = newVersion;
+    if (_package == null || v == null || _quietly || installing || _downloading) return;
+    _quietly = true;
+    try {
+      final out = await hidden?.call() ?? false;
+      if (!out && !(_fresh && look['updateReady'] == v)) return;
+      if (_downloading) return;
+      await installUpdate(hidden: out);
+    } finally {
+      _quietly = false;
+    }
+  }
+
+  /// Asked for by the user. Says what it found.
+  Future<void> checkForUpdate() async {
+    if (!updatesItself || checkingUpdate) return;
+    checkingUpdate = true;
+    notifyListeners();
+    try {
+      update = (await ask<Map>('checkUpdate')).cast();
+      final v = newVersion;
+      if (v == null) {
+        notes.add('OpenFetch $appVersion is the newest');
+      } else {
+        updatePrompt = v;
+      }
+    } on EngineError catch (e) {
+      notes.add(e.text);
+    } finally {
+      checkingUpdate = false;
+      notifyListeners();
+    }
+  }
+
+  void dismissUpdate({required bool skip}) {
+    final v = updatePrompt;
+    updatePrompt = null;
+    if (v != null) {
+      if (skip) {
+        setLook('skipUpdate', v);
+      } else {
+        _snoozed = v;
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Fetches the newest release, puts it in place of this copy and starts it.
+  Future<void> installUpdate({bool hidden = false}) async {
+    final v = newVersion;
+    if (v == null || installing) return;
+    installing = true;
+    installLine = 'Downloading OpenFetch $v';
+    notifyListeners();
+    try {
+      final kind = updateKind();
+      final path = _package ?? await ask<String>('getUpdate', {'kind': kind});
+      installLine = Platform.isAndroid ? 'Handing OpenFetch $v to Android' : 'Installing OpenFetch $v';
+      notifyListeners();
+      if (Platform.isAndroid) {
+        // Android takes it from here and stops the app itself when the user agrees
+        await _channel.invokeMethod<void>('install', {'path': path});
+        return;
+      }
+      final swap = await stageUpdate(kind, File(path), hidden: hidden);
+      // remembered first: if this copy is still the old one next time, the update did not take
+      setLook('triedUpdate', v);
+      setLook('updateReady', '');
+      await (leave ?? close)();
+      await swap();
+      exit(0);
+    } on EngineError catch (e) {
+      _installOver(e.text);
+    } on FormatException catch (e) {
+      _installOver(e.message);
+    } catch (e) {
+      _installOver('$e');
+    }
+  }
+
+  void _installOver(String why) {
+    installing = false;
+    installLine = '';
+    updatePrompt = null;
+    _package = null;
+    if (why.isNotEmpty) notes.add('The update did not go in: $why');
+    notifyListeners();
+  }
+
   Future<void> close() async {
+    _updateTimer?.cancel();
     _clipTimer?.cancel();
     await _leaveNow();
     _detailTimer?.cancel();

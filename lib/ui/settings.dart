@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/desk.dart';
+import '../core/updates.dart';
 import 'format.dart';
 import 'mark.dart';
 import 'parts.dart';
@@ -811,7 +812,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       const Text('OpenFetch', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 2),
                       Text(
-                        'Version 0.1.0. Downloads and torrents in one place, with its own engine.',
+                        '${appVersion.isEmpty ? 'Built by hand' : 'Version $appVersion'}. '
+                        'Downloads and torrents in one place, with its own engine.',
                         style: TextStyle(fontSize: 13, color: t.muted, height: 1.4),
                       ),
                     ],
@@ -820,6 +822,44 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           ),
+          group('Updates', [
+            if (!updatesItself)
+              row(
+                'This copy was built by hand',
+                const SizedBox(),
+                help: 'It does not update itself. The released ones do',
+              )
+            else ...[
+              row(
+                app.newVersion == null ? 'OpenFetch $appVersion' : 'OpenFetch ${app.newVersion} is out',
+                OutlinedButton(
+                  onPressed: app.checkingUpdate || app.installing
+                      ? null
+                      : app.newVersion == null
+                      ? app.checkForUpdate
+                      : () {
+                          app.updatePrompt = app.newVersion;
+                          app.poke();
+                        },
+                  child: Text(
+                    app.checkingUpdate
+                        ? 'Looking'
+                        : app.newVersion == null
+                        ? 'Look now'
+                        : 'Update',
+                  ),
+                ),
+                help: app.newVersion == null ? null : 'You have $appVersion',
+              ),
+              look('Look for updates', 'updates', help: 'Asks GitHub for the newest release, a few times a day'),
+              if (!Platform.isAndroid && app.look['updates'] != false)
+                look(
+                  'Small fixes install by themselves',
+                  'autoUpdate',
+                  help: 'When nothing is downloading and the window is closed, or at the next start. Bigger ones ask',
+                ),
+            ],
+          ]),
           group('Helper programs for video sites', [
             for (final (name, missing) in const [
               ('yt-dlp', 'not found. Sites like YouTube need it'),

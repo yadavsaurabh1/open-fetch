@@ -132,6 +132,9 @@ gets its own window unless it is a task of its own (adding, creating a torrent).
 | Sound when done | IDM | later |
 | Keeps running after the app is swiped away (Android) | all | have (written; not yet tried on a phone) |
 | A second start hands its link to the running app | all desktop | have (written; never tried with two real starts) |
+| Installers: DMG, Windows setup, AppImage and tar with an install script, APKs per processor | all | have (written 29 Dec after OpenAir's; only the DMG was made and opened on a real machine) |
+| Updates itself from the GitHub release, signed list, checked package | OpenAir, qBittorrent asks only | have (tried for real on macOS and on the Android emulator: fetch, refuse a changed package, replace, start again. On Android the user allows installs from OpenFetch once, and Play Protect asks about a copy it has not seen. Windows and Linux written, never run) |
+| Small fixes install by themselves, bigger ones ask; can be switched off | OpenAir | have (same) |
 
 ## 8. Look (Settings → General)
 
