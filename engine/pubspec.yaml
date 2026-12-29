@@ -1,0 +1,14 @@
+name: openfetch_engine
+description: The downloader and torrent engine of OpenFetch.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  ffi: ^2.1.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0

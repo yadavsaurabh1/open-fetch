@@ -1,0 +1,13 @@
+include: package:flutter_lints/flutter.yaml
+
+formatter:
+  page_width: 120
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - windows/**
+    - macos/**
+    - linux/**
+    - engine/**
+    - go_partner/**
