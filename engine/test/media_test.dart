@@ -375,7 +375,7 @@ void main() {
     expect(path, '${state.path}/tools/yt-dlp');
     expect((await Process.run(path, [])).stdout, 'hello\n');
     expect(c.program('yt-dlp'), path, reason: 'the one in the app folder comes first');
-    await expectLater(c.getTool('ffmpeg'), throwsA(isA<Refused>()));
+    await expectLater(c.getTool('deno'), throwsA(isA<Refused>()));
   }, skip: Platform.isWindows ? 'a shell script stands in for the program' : null);
 
   group('with ffmpeg', () {

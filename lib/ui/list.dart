@@ -113,10 +113,17 @@ Color stateColor(Tone t, Json r) => r['status'] == 'failed'
 /// What can be done with one entry, for the menu behind the three dots and the right mouse button.
 List<PopupMenuEntry<String>> entryMenu(Json r) {
   final done = r['status'] == 'done', torrent = r['kind'] == 'torrent', want = r['want'] == true;
-  PopupMenuItem<String> item(String v, String label, IconData icon) => PopupMenuItem(
+  PopupMenuItem<String> item(String v, String label, IconData icon, {bool on = false}) => PopupMenuItem(
     value: v,
     height: 38,
-    child: Row(children: [Icon(icon, size: 17), const SizedBox(width: 10), Text(label)]),
+    child: Row(
+      children: [
+        Icon(icon, size: 17),
+        const SizedBox(width: 10),
+        Text(label),
+        if (on) ...[const SizedBox(width: 14), const Spacer(), const Icon(Icons.check_rounded, size: 17)],
+      ],
+    ),
   );
   return [
     if (!done) item('want', want ? 'Pause' : 'Start', want ? Icons.pause_rounded : Icons.play_arrow_rounded),
@@ -129,6 +136,8 @@ List<PopupMenuEntry<String>> entryMenu(Json r) {
     if (r['kind'] != 'torrent') item('rename', 'Rename', Icons.drive_file_rename_outline_rounded),
     if (!Platform.isAndroid) item('moveTo', 'Move to another folder', Icons.drive_file_move_outline),
     if (r['kind'] == 'file' && !done) item('restart', 'Start over', Icons.restart_alt_rounded),
+    if (torrent && !done)
+      item('ordered', 'Sequential download', Icons.format_list_numbered_rounded, on: r['ordered'] == true),
     if (torrent) item('recheck', 'Check files', Icons.fact_check_outlined),
     const PopupMenuDivider(),
     item('remove', 'Remove', Icons.delete_outline_rounded),
@@ -163,12 +172,22 @@ Future<void> runEntryAction(BuildContext context, App app, Json r, String action
         if (dir != null) await app.ask<Object?>('relocate', {'id': id, 'dir': dir});
       case 'restart':
         await app.ask<Object?>('restart', {'id': id});
+      case 'ordered':
+        await setSequential(context, app, r, r['ordered'] != true);
       case 'recheck':
         await app.ask<Object?>('recheck', {'id': id});
       case 'remove':
         await removeEntries(context, app, [r]);
     }
   });
+}
+
+Future<void> setSequential(BuildContext context, App app, Json r, bool on) async {
+  await app.ask<Object?>('setOrdered', {'id': r['id'], 'on': on});
+  await app.refreshDetail();
+  if (context.mounted) {
+    say(context, on ? 'Pieces now come from the start to the end' : 'Pieces come rarest first again');
+  }
 }
 
 /// Asks once, then removes all of [rows].

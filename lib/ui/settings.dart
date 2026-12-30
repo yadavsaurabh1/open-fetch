@@ -27,6 +27,7 @@ import 'format.dart';
 import 'mark.dart';
 import 'parts.dart';
 import 'theme.dart';
+import 'tools.dart';
 
 const _days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const _kinds = ['video', 'music', 'pictures', 'documents', 'archives', 'programs', 'torrents'];
@@ -38,7 +39,7 @@ const _sections = <(String, String, IconData)>[
   ('Speed', 'Limits, slow mode and the weekly schedule', Icons.speed_rounded),
   ('Networks', 'Combining, mobile data, VPN, WARP, proxy', Icons.lan_outlined),
   ('Torrents', 'Port, peers, seeding', Icons.hub_outlined),
-  ('About', 'Version, helper programs, backup', Icons.info_outline_rounded),
+  ('About', 'Version, updates, report, backup', Icons.info_outline_rounded),
 ];
 
 /// Settings in sections. Every change is saved right away; what the engine refuses is said next to the field.
@@ -877,9 +878,29 @@ class _SettingsPageState extends State<SettingsPage> {
                         }),
                         child: Text((st['tools'] as Map?)?[name] == null ? 'Get it' : 'Get the newest'),
                       )
+                    : name == 'ffmpeg'
+                    ? ffmpegButton(context, app, found: (st['tools'] as Map?)?[name] != null) ?? const SizedBox()
                     : const SizedBox(),
-                help: Platform.isAndroid ? 'cannot run on Android' : '${(st['tools'] as Map?)?[name] ?? missing}',
+                help: Platform.isAndroid
+                    ? 'cannot run on Android'
+                    : name == 'ffmpeg' && st['tool'] != null
+                    ? ffmpegProgress(app)
+                    : name == 'ffmpeg' && (st['tools'] as Map?)?[name] == null
+                    ? canFetchFfmpeg(app)
+                          ? '$missing. Comes from the makers of yt-dlp, $ffmpegSize'
+                          : '$missing. Homebrew has it: $brewFfmpeg'
+                    : '${(st['tools'] as Map?)?[name] ?? missing}',
               ),
+          ]),
+          group('When something goes wrong', [
+            row(
+              'What happened lately',
+              OutlinedButton(onPressed: () => _saveReport(context), child: const Text('Save a report')),
+              help:
+                  'Every start, stop, error and change of network of the last days, as a text file. '
+                  'It names your downloads, so read it before you send it to anyone',
+              below: MediaQuery.sizeOf(context).width < 600,
+            ),
           ]),
           group('Backup', [
             row(
@@ -928,6 +949,29 @@ class _SettingsPageState extends State<SettingsPage> {
       throw 'The backup could not be written: ${e.osError?.message ?? e.message}';
     }
     if (context.mounted) say(context, 'Backup saved to $path');
+  });
+
+  Future<void> _saveReport(BuildContext context) => attempt(context, () async {
+    final text = await app.report();
+    final String path;
+    if (Platform.isAndroid) {
+      path = '${s['dir']}/openfetch-report.txt';
+    } else {
+      final to = await getSaveLocation(
+        suggestedName: 'openfetch-report.txt',
+        acceptedTypeGroups: const [
+          XTypeGroup(label: 'Text', extensions: ['txt']),
+        ],
+      );
+      if (to == null) return;
+      path = to.path;
+    }
+    try {
+      await File(path).writeAsString(text);
+    } on FileSystemException catch (e) {
+      throw 'The report could not be written: ${e.osError?.message ?? e.message}';
+    }
+    if (context.mounted) say(context, 'Report saved to $path');
   });
 
   Future<void> _bringBack(BuildContext context) => attempt(context, () async {

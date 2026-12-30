@@ -58,6 +58,12 @@ class SocksServer {
     final more = StreamController<void>.broadcast();
     Socket? out;
     var over = false;
+    void gone() {
+      over = true;
+      more.add(null);
+      out?.destroy();
+    }
+
     final sub = c.listen(
       (b) {
         if (out != null) {
@@ -67,12 +73,9 @@ class SocksServer {
           more.add(null);
         }
       },
-      onError: (_) {},
-      onDone: () {
-        over = true;
-        more.add(null);
-        out?.destroy();
-      },
+      // a client that hangs up with data still on its way to it shows as an error, not as an end
+      onError: (_) => gone(),
+      onDone: gone,
     );
     Future<List<int>> read(int n) async {
       while (got.length < n) {
@@ -112,18 +115,20 @@ class SocksServer {
     }
     tcp++;
     s.done.ignore();
-    c.done.ignore();
+    c.done.then((_) => gone(), onError: (_) => gone());
     c.add([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
     if (got.isNotEmpty) s.add(got);
     out = s;
     try {
       await for (final b in s) {
-        for (var i = 0; i < b.length; i += 16384) {
+        // what a client that left still had coming must not use up what the others may have
+        for (var i = 0; i < b.length && !over; i += 16384) {
           final part = b.sublist(i, i + 16384 > b.length ? b.length : i + 16384);
           await limit.take(part.length);
           c.add(part);
           carried += part.length;
         }
+        if (over) break;
         if (limit.limited) await c.flush();
       }
       // what is still on its way must arrive before the line is cut

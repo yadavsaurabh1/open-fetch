@@ -1,7 +1,7 @@
 name: openfetch
 description: "A download manager and torrent client."
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+1
 
 environment:
   sdk: ^3.14.3

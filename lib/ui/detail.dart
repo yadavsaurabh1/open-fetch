@@ -15,6 +15,7 @@
 //    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import 'dart:io';
+import 'dart:math';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
@@ -224,6 +225,7 @@ class _Actions extends StatelessWidget {
             }),
           if (plain && !done) b('Carry on from a new link', Icons.link_rounded, () => _relink(context, id)),
           if (plain && !done) b('Start over', Icons.restart_alt_rounded, () => app.ask<Object?>('restart', {'id': id})),
+          if (torrent && !done) _sequential(context, t),
           if (torrent) b('Check files', Icons.fact_check_outlined, () => app.ask<Object?>('recheck', {'id': id})),
           b(torrent ? 'Copy magnet link' : 'Copy link', Icons.copy_rounded, () async {
             final text = torrent ? await app.ask<String>('magnet', {'id': id}) : '${d?['url'] ?? ''}';
@@ -256,6 +258,27 @@ class _Actions extends StatelessWidget {
             }),
           b('Remove', Icons.delete_outline_rounded, () => removeEntries(context, app, [r]), color: t.bad),
         ],
+      ),
+    );
+  }
+
+  Widget _sequential(BuildContext context, Tone t) {
+    final on = r['ordered'] == true;
+    return Tooltip(
+      message: on
+          ? 'Pieces come from the start to the end, for watching while it downloads'
+          : 'Fetch the pieces from the start to the end, for watching while it downloads',
+      child: TextButton.icon(
+        style: TextButton.styleFrom(
+          backgroundColor: on ? t.soft : (t.dark ? t.raised : t.paper),
+          foregroundColor: on ? t.accent : t.ink,
+          minimumSize: const Size(0, 38),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        onPressed: () => attempt(context, () => setSequential(context, app, r, !on)),
+        icon: Icon(on ? Icons.check_rounded : Icons.format_list_numbered_rounded, size: 17),
+        label: const Text('Sequential'),
       ),
     );
   }
@@ -567,7 +590,7 @@ class _TorrentOverview extends StatelessWidget {
           '${(d['limitDown'] as int? ?? 0) > 0 ? speed(d['limitDown'] as num?) : 'none'} down, ${(d['limitUp'] as int? ?? 0) > 0 ? speed(d['limitUp'] as num?) : 'none'} up',
         ),
         Fact('Goes through', '${d['route'] ?? ''}'),
-        Fact('In order', d['ordered'] == true ? 'yes' : 'no'),
+        Fact('Sequential', d['ordered'] == true ? 'yes, from the start to the end' : 'no, rarest pieces first'),
         Fact('Private', d['private'] == true ? 'yes, only its trackers hand out peers' : 'no'),
         const Heading('Identity'),
         Fact('Hash', '${d['hash']}', code: true),
@@ -593,12 +616,6 @@ class _Files extends StatelessWidget {
         if (f['padding'] != true) f,
     ];
     final all = (d['files'] as List? ?? const []).cast<Map>();
-    if (files.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(16),
-        child: Text('The list of files is not here yet', style: TextStyle(color: t.muted)),
-      );
-    }
     Future<void> set(int index, int want) => app
         .ask<Object?>('chooseFiles', {
           'id': d['id'],
@@ -607,22 +624,40 @@ class _Files extends StatelessWidget {
         .then((_) => app.refreshDetail());
     return ListView.separated(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: files.length + 1,
+      itemCount: max(files.length, 1) + 1,
       separatorBuilder: (_, _) => const Divider(),
       itemBuilder: (context, i) {
         if (i == 0) {
-          return SwitchListTile(
-            dense: true,
-            value: d['ordered'] == true,
-            title: const Text('Fetch in order', style: TextStyle(fontSize: 13)),
-            subtitle: const Text(
-              'For watching while it downloads. Slower for the swarm.',
-              style: TextStyle(fontSize: 12),
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 12, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Sequential download', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(
+                        'From the start to the end, for watching while it downloads. Slower for the swarm.',
+                        style: TextStyle(fontSize: 12, color: t.muted, height: 1.3),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Toggle(
+                  value: d['ordered'] == true,
+                  onChanged: (v) => attempt(context, () => setSequential(context, app, d, v)),
+                ),
+              ],
             ),
-            onChanged: (v) => attempt(
-              context,
-              () => app.ask<Object?>('setOrdered', {'id': d['id'], 'on': v}).then((_) => app.refreshDetail()),
-            ),
+          );
+        }
+        if (files.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text('The list of files is not here yet', style: TextStyle(color: t.muted)),
           );
         }
         final f = files[i - 1];

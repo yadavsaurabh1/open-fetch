@@ -25,6 +25,17 @@ final _c = Platform.isWindows ? DynamicLibrary.open('kernel32.dll') : DynamicLib
 
 const _noRoom = {28, 69, 122, 112, 39}; // ENOSPC, EDQUOT on macOS and Linux, two from Windows
 
+/// A disk error in words that name the file and what the system said about it.
+String diskProblem(FileSystemException e) {
+  if (isDiskFull(e)) return 'The disk is full';
+  final name = (e.path ?? '').split(RegExp(r'[/\\]')).last;
+  final why = (e.osError?.message ?? '').trim().replaceFirst(RegExp(r'\.$'), '');
+  return [
+    '${e.message}${name.isEmpty ? '' : ': $name'}',
+    if (why.isNotEmpty) '$why (${e.osError!.errorCode})',
+  ].join(', ');
+}
+
 bool isDiskFull(Object e) => e is FileSystemException && _full(e.osError?.errorCode);
 
 bool _full(int? code) =>

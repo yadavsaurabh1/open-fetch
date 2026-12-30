@@ -294,12 +294,24 @@ Future<void> _run(List<Object?> args) async {
         // a test build of the app asks somewhere else; the signature still has to fit
         core.updates.source = '${a['source']}';
         return null;
+      case 'speedTest':
+        return core.startSpeedTest(upload: a['upload'] != false);
+      case 'stopSpeedTest':
+        return core.stopSpeedTest();
+      case 'note':
+        return core.journal.note('${a['text']}');
+      case 'report':
+        return core.report(app: '${a['app'] ?? ''}');
       case 'checkUpdate':
         return core.checkUpdate();
       case 'getUpdate':
         return core.getUpdate('${a['kind']}');
       case 'getTool':
         return core.getTool('${a['name']}');
+      case 'stopTool':
+        return core.stopTool();
+      case 'keepBoth':
+        return core.keepBoth(a['on'] == true);
       case 'tools':
         return {
           for (final n in const ['yt-dlp', 'ffmpeg', 'deno']) n: core.program(n),

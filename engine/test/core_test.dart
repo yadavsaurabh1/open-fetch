@@ -251,6 +251,18 @@ void main() {
       'three': (false, 'This network wants you to sign in first'),
     });
 
+    // the check can be wrong, on a network that blocks what it asks for: then the user's word counts
+    await c.setSettings(Settings(files.path)..trustedNetworks = ['three']);
+    final id3 = await c.add(AddRequest(url: f.url, again: true));
+    await reach(c, id3, 'done');
+    expect(p3.carried > mb ~/ 2, true, reason: 'the third one carried ${p3.carried}');
+    final trusted = {for (final n in c.state()['networks'] as List) (n as Map)['id']: (n['used'], n['error'])};
+    expect(trusted['three'], (
+      true,
+      'This network wants you to sign in first',
+    ), reason: 'what the check said stays visible');
+    expect(Settings.fromJson(c.settings.toJson().cast(), files.path).trustedNetworks, ['three']);
+
     await c.setSettings(Settings(files.path)..combine = false);
     final before = p2.carried;
     final id2 = await c.add(AddRequest(url: f.url, again: true));

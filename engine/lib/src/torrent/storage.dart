@@ -107,13 +107,43 @@ class TorrentStorage {
     }
   }
 
+  /// How many files are held open at once. Systems allow a program a few hundred, sockets included.
+  static const mostOpen = 40;
+  final _used = <_Slot>[];
+
+  int get open => _files.where((f) => f.open != null).length;
+
   /// Files are used by one caller at a time, since each has a single position.
   Future<T> _use<T>(_Slot f, Future<T> Function(RandomAccessFile) what) {
-    final out = f.turn.then(
-      (_) async => what(await (f.open ??= File(f.current).open(mode: f.finished ? FileMode.read : FileMode.append))),
-    );
+    _used
+      ..remove(f)
+      ..add(f);
+    while (_used.length > mostOpen) {
+      _shut(_used.removeAt(0));
+    }
+    final out = f.turn.then((_) async => what(await (f.open ??= _open(f))));
     f.turn = out.then((_) {}, onError: (_) => f.open = null);
     return out;
+  }
+
+  Future<RandomAccessFile> _open(_Slot f) async {
+    if (f.finished) return File(f.path).open();
+    // a file that was not chosen still gets the ends of its neighbours' pieces, and its folder may not be there
+    final part = File(f.current);
+    await part.parent.create(recursive: true);
+    return part.open(mode: FileMode.append);
+  }
+
+  void _shut(_Slot f) {
+    f.turn = f.turn.then((_) async {
+      final o = f.open;
+      f.open = null;
+      try {
+        await (await o)?.close();
+      } on FileSystemException {
+        // it is closed or was never open
+      }
+    });
   }
 
   Future<void> write(int piece, int begin, Uint8List data) async {

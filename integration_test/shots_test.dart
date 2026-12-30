@@ -32,17 +32,50 @@ import 'app_test.dart' show filmSite, serve;
 
 const out = String.fromEnvironment('SHOTS');
 
+/// Without a window (test/shots_test.dart runs it that way, with --dart-define=HEADLESS=true): the
+/// pictures are drawn in memory, in Roboto, so they can be taken while the screen is in use.
+const headless = bool.fromEnvironment('HEADLESS');
+
+Future<void> _fonts() async {
+  final from = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
+  Future<void> load(String family, List<String> files) async {
+    final l = FontLoader(family);
+    for (final f in files) {
+      final b = await File(f).readAsBytes();
+      l.addFont(Future.value(ByteData.sublistView(b)));
+    }
+    await l.load();
+  }
+
+  // text without a family of its own, on buttons for one, would come out in the test font's boxes
+  for (final family in const ['Roboto', 'FlutterTest']) {
+    await load(family, [
+      for (final w in const ['Regular', 'Medium', 'Bold', 'Black', 'Light']) '$from/Roboto-$w.ttf',
+    ]);
+  }
+  await load('MaterialIcons', ['$from/MaterialIcons-Regular.otf']);
+  if (File('/System/Library/Fonts/SFNSMono.ttf').existsSync()) {
+    await load('monospace', ['/System/Library/Fonts/SFNSMono.ttf']);
+  }
+}
+
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  headless ? TestWidgetsFlutterBinding.ensureInitialized() : IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   final frame = GlobalKey();
 
   Future<void> shot(WidgetTester t, String name) async {
+    // without a window nothing draws by itself: a few frames carry a tab or a menu to its end
+    for (var i = 0; headless && i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
     await t.pump(const Duration(milliseconds: 600));
     final b = frame.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     await t.runAsync(() async {
       final img = await b.toImage(pixelRatio: 1);
       final png = await img.toByteData(format: ui.ImageByteFormat.png);
-      File('$out/$name.png').writeAsBytesSync(png!.buffer.asUint8List());
+      File('$out/$name.png')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(png!.buffer.asUint8List());
     });
   }
 
@@ -64,10 +97,15 @@ void main() {
           (call) async => call.method == 'Clipboard.getData' ? <String, Object?>{'text': ''} : null,
         );
         addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
+        if (headless) await t.runAsync(_fonts);
         final state = Directory.systemTemp.createTempSync('ofshot'),
             files = Directory.systemTemp.createTempSync('ofshotf');
         final data = Uint8List.fromList(List.generate(24 << 20, (i) => (i * 31 + i ~/ 977) & 255));
-        final slow = await serve(data, pause: 120), quick = await serve(Uint8List.sublistView(data, 0, 3 << 20));
+        late final HttpServer slow, quick;
+        await t.runAsync(() async {
+          slow = await serve(data, pause: 120);
+          quick = await serve(Uint8List.sublistView(data, 0, 3 << 20));
+        });
         final app = App();
         await t.pumpWidget(
           RepaintBoundary(
@@ -89,7 +127,7 @@ void main() {
         await add('http://127.0.0.1:${slow.port}/video/lecture-04-networks.mkv');
         await add('http://127.0.0.1:${slow.port}/music/live-at-the-hall.flac', run: false);
         await add('http://127.0.0.1:1/gone/missing-archive.zip');
-        final films = await filmSite(pieces: 40, pause: 4000);
+        final films = (await t.runAsync(() => filmSite(pieces: 40, pause: 4000)))!;
         await t.runAsync(
           () => app.ask<Object?>('add', {
             'url': 'http://127.0.0.1:${films.port}/watch/2',
@@ -102,6 +140,17 @@ void main() {
           }),
         );
         await add('magnet:?xt=urn:btih:00112233445566778899aabbccddeeff00112233&dn=debian-13.2.0-amd64-netinst.iso');
+        // a torrent whose files are known: made here, added into another folder, so nothing of it is there yet
+        final show = Directory('${state.path}/src/Harbour lights (2024)')..createSync(recursive: true);
+        for (final (name, n) in [('Episode 1.mkv', 3 << 20), ('Episode 2.mkv', 2 << 20), ('Subs/English.srt', 40000)]) {
+          File('${show.path}/$name')
+            ..parent.createSync(recursive: true)
+            ..writeAsBytesSync(Uint8List.sublistView(data, 0, n));
+        }
+        await t.runAsync(() async {
+          final made = await app.ask<Map>('makeTorrent', {'path': show.path});
+          await app.ask<Object?>('add', {'torrent': made['torrent'], 'dir': files.path, 'ordered': true});
+        });
         for (var i = 0; i < 30; i++) {
           await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
           await t.pump();
@@ -123,6 +172,27 @@ void main() {
           await t.pump(const Duration(milliseconds: 600));
         }
 
+        await t.tap(find.textContaining('Harbour lights').first);
+        await t.pump(const Duration(milliseconds: 800));
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1200)));
+        await shot(t, '${tag}_2_detail_torrent');
+        expect(find.widgetWithText(TextButton, 'Sequential'), findsOneWidget);
+        await t.tap(find.widgetWithText(Tab, 'Files'));
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1200)));
+        await shot(t, '${tag}_2_detail_torrent_files');
+        expect(find.text('Sequential download'), findsOneWidget);
+        await t.tap(find.widgetWithText(TextButton, 'Sequential'));
+        for (var i = 0; i < 12 && app.row(app.selected!)?['ordered'] != false; i++) {
+          await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+          await t.pump();
+        }
+        expect(app.row(app.selected!)?['ordered'], false, reason: 'the button switches it off');
+        await shot(t, '${tag}_2_detail_torrent_off');
+        if (shape == 'narrow') {
+          await t.tap(find.byIcon(Icons.arrow_back));
+          await t.pump(const Duration(milliseconds: 600));
+        }
+
         await t.tap(find.text('Add').first);
         await t.pump(const Duration(milliseconds: 600));
         await shot(t, '${tag}_3_add');
@@ -130,15 +200,15 @@ void main() {
           find.byType(TextField).last,
           'http://127.0.0.1:${slow.port}/films/the-long-road-home-1080p.mp4',
         );
-        for (var i = 0; i < 12; i++) {
+        for (var i = 0; i < 100 && find.text('Save to').evaluate().isEmpty; i++) {
           await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
-          await t.pump();
+          await t.pump(const Duration(milliseconds: 100));
         }
         await shot(t, '${tag}_3_add_found');
         t.widget<TextField>(find.byKey(const Key('link'))).controller!.text = 'http://127.0.0.1:${films.port}/watch/3';
         for (var i = 0; i < 200 && find.text('Quality').evaluate().isEmpty; i++) {
           await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
-          await t.pump();
+          await t.pump(const Duration(milliseconds: 100));
         }
         await shot(t, '${tag}_3_add_film');
         await t.tap(find.text('Cancel').first);
@@ -156,6 +226,56 @@ void main() {
         await shot(t, '${tag}_4_feeds');
         await go(t, 'Networks');
         await shot(t, '${tag}_5_networks');
+        // a speed test as it looks when it is over, and half way: the real one needs the internet
+        Json row(String name, List<String> ids, num? down, num? up, {num? ms, String stage = 'done', Json? of}) => {
+          'name': name,
+          'ids': ids,
+          'together': ids.length > 1,
+          'stage': stage,
+          'latency': ms,
+          'down': down,
+          'up': up,
+          'error': null,
+          'downOf': of ?? const <String, Object?>{},
+          'upOf': const <String, Object?>{},
+        };
+        void test(bool running, List<Json> rows) {
+          app
+            ..state = {
+              ...app.state,
+              'speedTest': {
+                'at': DateTime(2027, 1, 4, 21, 14).millisecondsSinceEpoch,
+                'running': running,
+                'used': 412 << 20,
+                'server': 'speed.cloudflare.com',
+                'rows': rows,
+              },
+            }
+            ..poke();
+        }
+
+        test(true, [
+          row('Wi-Fi', ['en0'], 5.2e6, 1.1e6, ms: 14),
+          row('Ethernet', ['en5'], 9.8e6, null, stage: 'download'),
+          row('All together', ['en0', 'en5'], null, null, stage: 'waiting'),
+        ]);
+        await t.drag(find.byType(ListView).last, const Offset(0, -260));
+        await shot(t, '${tag}_5_networks_testing');
+        test(false, [
+          row('Wi-Fi', ['en0'], 5.2e6, 1.1e6, ms: 14),
+          row('Ethernet', ['en5'], 11.6e6, 2.4e6, ms: 6.4),
+          row('All together', ['en0', 'en5'], 16.1e6, 3.3e6, of: {'en0': 4.9e6, 'en5': 11.2e6}),
+        ]);
+        await shot(t, '${tag}_5_networks_tested');
+        // the switch that only Windows has
+        app
+          ..state = {...app.state, 'keepsBoth': false}
+          ..poke();
+        await t.pump();
+        await t.drag(find.byType(ListView).last, const Offset(0, -2000));
+        await t.pump(const Duration(milliseconds: 600));
+        expect(find.text('Keep Wi-Fi when a cable is plugged in'), findsOneWidget);
+        await shot(t, '${tag}_5_networks_windows');
         await go(t, 'Settings');
         await shot(t, '${tag}_6_settings');
         await t.runAsync(() => app.saveSettings({...app.settings, 'proxyKind': 'socks5', 'proxyHost': '127.0.0.1'}));
@@ -169,6 +289,20 @@ void main() {
           await t.drag(find.byType(ListView).last, const Offset(0, -620));
           await t.pump(const Duration(milliseconds: 600));
           await shot(t, '${tag}_6_settings_${part.toLowerCase()}_more');
+          if (part == 'About') {
+            // ffmpeg as a machine without it sees it, half way through fetching
+            app
+              ..state = {
+                ...app.state,
+                'tools': {'yt-dlp': '/home/me/.local/share/openfetch/tools/yt-dlp', 'ffmpeg': null, 'deno': null},
+                'fetchable': ['yt-dlp', 'ffmpeg'],
+                'tool': {'name': 'ffmpeg', 'step': 'Fetching', 'got': 31 << 20, 'size': 66 << 20, 'speed': 2400000},
+              }
+              ..poke();
+            await t.pump();
+            expect(find.text('Stop'), findsOneWidget);
+            await shot(t, '${tag}_6_settings_about_ffmpeg');
+          }
           if (shape == 'narrow') {
             await t.tap(find.byType(BackButton).last);
             await t.pump(const Duration(milliseconds: 600));
@@ -209,10 +343,13 @@ void main() {
         await t.pump(const Duration(milliseconds: 600));
         await shot(t, '${tag}_8_make');
 
-        await t.runAsync(app.close);
-        await films.close(force: true);
-        await slow.close(force: true);
-        await quick.close(force: true);
+        expect(app.told.where((x) => x.startsWith('Finished: ')), isNotEmpty, reason: 'said here, not to the system');
+        await t.runAsync(() async {
+          await app.close();
+          await films.close(force: true);
+          await slow.close(force: true);
+          await quick.close(force: true);
+        });
         state.deleteSync(recursive: true);
         files.deleteSync(recursive: true);
       });

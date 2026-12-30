@@ -100,6 +100,8 @@ class App extends ChangeNotifier {
 
   /// [stateDir] and [downloads] are for tests. Without them the system's usual places are taken.
   Future<void> start(List<String> args, {String? stateDir, String? downloads}) async {
+    // a test's downloads are nobody's news: they stay out of the system's notifications
+    _silent = stateDir != null;
     try {
       stateDir ??= '${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}state';
       _lookFile = File('$stateDir${Platform.pathSeparator}look.json');
@@ -121,8 +123,9 @@ class App extends ChangeNotifier {
         // one mistake can repeat every second: once a minute is enough to say so
         if (DateTime.now().difference(told).inSeconds < 60) return;
         told = DateTime.now();
-        notes.add('Something went wrong inside OpenFetch. It carries on. The details are in trouble.log.');
+        notes.add('Something went wrong inside OpenFetch. It carries on. Settings, About can save a report of it.');
       });
+      unawaited(e.call<Object?>('note', {'text': 'The app is $_appWords'}).catchError((_) => null));
       settings = (await e.call<Map>('settings')).cast();
       feeds = [for (final f in await e.call<List>('feeds')) (f as Map).cast<String, Object?>()];
       state = (await e.call<Map>('state')).cast();
@@ -421,7 +424,15 @@ class App extends ChangeNotifier {
     _wasBusy = busy;
   }
 
+  bool _silent = false;
+
+  /// What the system was asked to announce, newest last. A test reads it here instead.
+  final told = <String>[];
+
   void _tell(String title, String text) {
+    told.add('$title: $text');
+    if (told.length > 50) told.removeAt(0);
+    if (_silent) return;
     if (Platform.isAndroid) {
       unawaited(_channel.invokeMethod<void>('notify', {'title': title, 'text': text}).catchError((_) {}));
     } else {
@@ -482,6 +493,21 @@ class App extends ChangeNotifier {
   }
 
   Future<void> refreshDetail() => _loadDetail();
+
+  String get _appWords => 'OpenFetch ${appVersion.isEmpty ? 'built by hand' : appVersion}';
+
+  /// What happened lately, as text to save and send to whoever looks into a problem.
+  Future<String> report() => ask<String>('report', {'app': _appWords});
+
+  int _mistakes = 0;
+
+  /// A mistake in the app itself goes into the same journal as everything else. Some repeat with
+  /// every frame, so only the first few of a run are kept.
+  void mistake(Object error, StackTrace? trace) {
+    if (++_mistakes > 20) return;
+    final lines = '$trace'.split('\n').take(8).join('\n');
+    _engine?.call<Object?>('note', {'text': 'A mistake in the app: $error\n$lines'}).catchError((_) => null);
+  }
 
   Future<void> saveSettings(Json s) async {
     await ask<Object?>('setSettings', s);

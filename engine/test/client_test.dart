@@ -21,6 +21,7 @@ import 'dart:typed_data';
 import 'package:openfetch_engine/src/net/network.dart';
 import 'package:openfetch_engine/src/net/socks.dart';
 import 'package:openfetch_engine/src/torrent/client.dart';
+import 'package:openfetch_engine/src/torrent/create.dart';
 import 'package:openfetch_engine/src/torrent/metainfo.dart';
 import 'package:openfetch_engine/src/torrent/peer.dart';
 import 'package:openfetch_engine/src/torrent/picker.dart';
@@ -82,6 +83,78 @@ void main() {
       'known ${[for (final k in t.swarm?.known.values ?? <Known>[]) '${k.address} ${k.last}']}, log ${t.log.map((l) => l.text).toList()}';
   Future<void> reach(Torrent t, TorrentState s, {int seconds = 30}) =>
       until(s.name, () => t.state == s || t.failure != null, seconds: seconds, why: () => about(t));
+
+  /// Our own client as the seed. It answers in the order it was asked, which the Go one does not,
+  /// so the order pieces arrive in says something.
+  Future<(TorrentClient, Uint8List)> seed(String folder, int up) async {
+    final s = await TorrentClient.start(quiet(), '${state.path}/seed');
+    open.add(s);
+    final file = await makeTorrent('${a.path}/$folder', pieceSize: 262144);
+    final t = s.add(Source.file(file), a.path)..setLimits(up: up);
+    await reach(t, TorrentState.seeding);
+    return (s, file);
+  }
+
+  test('sequential download, switched on while it runs', () async {
+    final files = makeFiles(a, {'Show/a.bin': 24 << 20});
+    final (s, file) = await seed('Show', 3000000);
+    final c = await client();
+    final t = c.add(Source.file(file), b.path, start: false);
+    t.swarm?.addPeers([], '');
+    t.peers.add('127.0.0.1:${s.port}');
+    t.start();
+    List<int> here() => [
+      for (var i = 0; i < t.info!.pieces; i++)
+        if (t.have?[i] == true) i,
+    ];
+    await until('a few pieces', () => here().length >= 3, why: () => about(t));
+    final scattered = here();
+    expect(scattered.last, greaterThan(12), reason: 'without the switch they must not come in order: $scattered');
+
+    t.setOrdered(true);
+    // what was asked for before the switch still arrives, from anywhere
+    final begun = t.swarm!.picker!.underWay.toSet();
+    final open = [
+      for (var i = 0; i < t.info!.pieces; i++)
+        if (!scattered.contains(i) && !begun.contains(i)) i,
+    ];
+    await until('twenty more', () => here().where(open.contains).length >= 20, why: () => about(t));
+    final fresh = here().where(open.contains).toList();
+    expect(fresh, open.take(fresh.length), reason: 'begun before the switch: $begun');
+    expect(t.got < t.size, true, reason: 'it had finished already, so this proves nothing');
+
+    t.setOrdered(false);
+    await reach(t, TorrentState.seeding);
+    check(b, files);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('sequential download with one file put first', () async {
+    const each = 5 << 20, per = each ~/ 262144;
+    final files = makeFiles(a, {'Show/a.bin': each, 'Show/b.bin': each, 'Show/c.bin': each});
+    final (s, file) = await seed('Show', 2000000);
+    final c = await client();
+    final t = c.add(Source.file(file), b.path, start: false);
+    final names = [for (final f in t.info!.files) f.path.last];
+    t
+      ..setOrdered(true)
+      ..choose([for (final n in names) n == 'c.bin' ? Want.high : Want.normal]);
+    t.swarm?.addPeers([], '');
+    t.peers.add('127.0.0.1:${s.port}');
+    t.start();
+    int of(String name) {
+      final f = names.indexOf(name);
+      return Iterable.generate(per, (i) => f * per + i).where((p) => t.have?[p] == true).length;
+    }
+
+    await until('the file that goes first', () => of('c.bin') == per, why: () => about(t));
+    // before the seed lets us in it names a few pieces that may be asked for at once, from anywhere
+    final early = of('a.bin') + of('b.bin');
+    expect(early, lessThan(3), reason: 'the others came before the first one was here');
+    await until('the next', () => of('a.bin') == per, why: () => about(t));
+    expect(of('b.bin'), lessThanOrEqualTo(early), reason: 'the last file came before the one in front of it');
+    await reach(t, TorrentState.seeding);
+    check(b, files);
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   group('with the Go client', skip: Partner.missing ? 'the Go partner is not built' : null, () {
     test('a magnet link from start to finish, kept after a restart', () async {
@@ -174,6 +247,28 @@ void main() {
       expect(t.got < t.size, true);
       t.choose([for (final _ in names) Want.normal]);
       await until('going on', () => t.state == TorrentState.downloading || t.got == t.size, why: () => about(t));
+      await reach(t, TorrentState.seeding);
+      check(b, files);
+    });
+
+    test('a skipped file in a folder of its own, next to one that is wanted', () async {
+      // the piece on the border belongs to both, so a part of the skipped file has to be written too
+      final files = makeFiles(a, {'Show/film.bin': (1 << 20) + 700, 'Show/Subs/words.txt': 200000});
+      final go = await Partner.start(['-piece', '65536', 'seed', a.path]);
+      addTearDown(go.stop);
+      final c = await client();
+      final t = c.add(Source.file(go.torrent), b.path, start: false);
+      final names = [for (final f in t.info!.files) f.path.last];
+      t.choose([for (final n in names) n == 'film.bin' ? Want.normal : Want.skip]);
+      t.swarm?.addPeers([], '');
+      t.peers.add('127.0.0.1:${go.port}');
+      t.start();
+      await until('the film', () => t.got >= (1 << 20) + 700 || t.failure != null, why: () => about(t));
+      expect(t.failure, null);
+      check(b, files, only: ['Show/film.bin']);
+      expect(File('${b.path}/Show/Subs/words.txt').existsSync(), false);
+      expect(t.got < t.size, true);
+      t.choose([for (final _ in names) Want.normal]);
       await reach(t, TorrentState.seeding);
       check(b, files);
     });

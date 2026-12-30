@@ -90,6 +90,23 @@ void main() {
     expect(order, isNot(contains(5)));
   });
 
+  test('in order: from the start to the end, files that go first before the rest', () {
+    final p = picker(8)
+      ..ordered = true
+      ..want[2] = Want.skip
+      ..want[5] = Want.high
+      ..want[6] = Want.high;
+    p.have[0] = true;
+    final order = {for (final b in p.pick('a', full(8), 999, now: 1)) b.piece};
+    expect(order.toList(), [5, 6, 1, 3, 4, 7]);
+    // someone who lacks the next piece gives the one after it, nothing waits
+    final q = picker(4)..ordered = true;
+    expect(q.pick('a', some(4, [2, 3]), 1, now: 1).single.piece, 2);
+    expect(q.pick('b', full(4), 1, now: 1).single.piece, 2, reason: 'what is under way is finished first');
+    q.ordered = false;
+    expect({for (final b in q.pick('c', full(4), 999, now: 1)) b.piece}, {0, 1, 2, 3});
+  });
+
   test('a refusal, a leaving peer and a bad piece all make blocks free again', () {
     final p = picker(1);
     final a = p.pick('a', full(1), 4, now: 1);

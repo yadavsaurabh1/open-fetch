@@ -65,9 +65,17 @@ links caught from the browser).
 - The folder itself is the Flutter app, laid out like OpenAir (moved up from `app/` on 29 Dec): `lib/`, the four platform folders, `pubspec.yaml`. It uses only packages OpenAir already uses. `flutter test integration_test/app_test.dart -d macos`
   (or `-d <android device>`) drives the real app with the real engine.
 - `integration_test/shots_test.dart` takes pictures of every screen (`--dart-define=SHOTS=/some/folder`). Look at them
-  after any UI change, wide and narrow, light and dark.
+  after any UI change, wide and narrow, light and dark. With `-d macos` it needs its window in view: it stands still
+  while another app covers it. `flutter test test/shots_test.dart --dart-define=HEADLESS=true --dart-define=SHOTS=...`
+  draws the same pictures without a window, in Roboto, with button labels as blocks. Use that while the user is at the Mac.
+- A test that passes its own state folder to `App.start` sends no system notifications (`App.told` has them instead).
 - `tools/icons.sh` redraws the icons of all platforms from `lib/ui/mark.dart`.
+- Helper programs live in `<state folder>/tools`: yt-dlp as one file, ffmpeg in `ffmpeg-build/` (Windows and Linux only,
+  `Core.getTool`). `engine/lib/src/net/windows.dart` is the Windows policy that keeps Wi-Fi next to a cable.
 - `docs/FEATURES.md` is the feature plan with what is there, what is partly there and what was never tried for real.
+- `engine/lib/src/core/journal.dart` keeps `journal.log` in the state folder (about 2 MB): starts, states, each entry's log
+  lines, network changes, sleep, stalls. Settings, About, "Save a report" hands it out. Ask for that file first when a
+  user reports something. `measure.dart` is the speed test of the Networks page (after OpenAir's).
 - Android side: `Bridge.kt` owns the Flutter engine for the whole process, so downloads go on when the window is gone.
 - Tests that wait (some take 30 s on purpose) fail when this Mac goes to sleep on battery. Run them under `caffeinate -i`.
   The tests that drive the app stand still when the display sleeps (after 5 minutes here): run those under `caffeinate -d -i`.

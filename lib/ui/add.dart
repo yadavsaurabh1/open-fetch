@@ -28,6 +28,7 @@ import 'format.dart';
 import 'list.dart';
 import 'parts.dart';
 import 'theme.dart';
+import 'tools.dart';
 
 /// The links in a piece of text, one per line or mixed into other words.
 List<String> linksIn(String text) => [for (final l in App.linksOf(text)) ...expandNumbers(l)];
@@ -616,9 +617,25 @@ class _AddState extends State<_Add> {
       if (f['via'] == 'yt-dlp' && tools['ffmpeg'] != true)
         Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: Text(
-            'Higher qualities come as picture and sound apart. Joining them needs ffmpeg, which was not found.',
-            style: TextStyle(fontSize: 12, color: t.muted),
+          child: ListenableBuilder(
+            listenable: widget.app,
+            builder: (context, _) {
+              final button = ffmpegButton(context, widget.app, found: false, then: _look);
+              return Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      ffmpegProgress(widget.app) != null
+                          ? 'Fetching ffmpeg: ${ffmpegProgress(widget.app)}'
+                          : 'Higher qualities come as picture and sound apart. Joining them needs ffmpeg, a free program'
+                                '${canFetchFfmpeg(widget.app) ? '. It comes from the makers of yt-dlp, $ffmpegSize.' : '. Homebrew has it: $brewFfmpeg'}',
+                      style: TextStyle(fontSize: 12, color: t.muted, height: 1.35),
+                    ),
+                  ),
+                  if (button != null) ...[const SizedBox(width: 10), button],
+                ],
+              );
+            },
           ),
         ),
       if (f['via'] == 'yt-dlp' && !sound) ...[
@@ -759,33 +776,39 @@ class _AddState extends State<_Add> {
         const SizedBox(height: 10),
         Row(
           children: [
-            OutlinedButton.icon(
-              onPressed: _paste,
-              icon: const Icon(Icons.content_paste_rounded, size: 16),
-              label: const Text('Paste'),
+            Expanded(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _paste,
+                    icon: const Icon(Icons.content_paste_rounded, size: 16),
+                    label: const Text('Paste'),
+                  ),
+                  if (!Platform.isAndroid) ...[
+                    OutlinedButton.icon(
+                      onPressed: _pickTorrent,
+                      icon: const Icon(Icons.upload_file_rounded, size: 16),
+                      label: const Text('Torrent file'),
+                    ),
+                    Tooltip(
+                      message: 'Take the links from a text file',
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final t = await linksFromFile(context);
+                          if (t == null) return;
+                          link.text = t;
+                          await _look();
+                        },
+                        child: const Icon(Icons.playlist_add_rounded, size: 18),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
             const SizedBox(width: 8),
-            if (!Platform.isAndroid) ...[
-              OutlinedButton.icon(
-                onPressed: _pickTorrent,
-                icon: const Icon(Icons.upload_file_rounded, size: 16),
-                label: const Text('Torrent file'),
-              ),
-              const SizedBox(width: 8),
-              Tooltip(
-                message: 'Take the links from a text file',
-                child: OutlinedButton(
-                  onPressed: () async {
-                    final t = await linksFromFile(context);
-                    if (t == null) return;
-                    link.text = t;
-                    await _look();
-                  },
-                  child: const Icon(Icons.playlist_add_rounded, size: 18),
-                ),
-              ),
-            ],
-            const Spacer(),
             if (_kind != null)
               Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1131,6 +1154,15 @@ class _AddState extends State<_Add> {
           ),
         ),
       ],
+      if (isTorrent) ...[
+        const SizedBox(height: 6),
+        _switch(
+          'Sequential download',
+          ordered,
+          (v) => ordered = v,
+          help: 'From the start to the end, for watching while it downloads',
+        ),
+      ],
       const SizedBox(height: 8),
       Align(
         alignment: Alignment.centerLeft,
@@ -1141,7 +1173,6 @@ class _AddState extends State<_Add> {
         ),
       ),
       if (more) ...[
-        if (isTorrent) _switch('Fetch in order', ordered, (v) => ordered = v, help: 'For watching while it downloads'),
         if (!isTorrent) ...[
           _label('Connections'),
           TextField(

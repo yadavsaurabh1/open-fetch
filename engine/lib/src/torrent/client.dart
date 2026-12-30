@@ -20,6 +20,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../files/disk.dart';
 import '../net/network.dart';
 import '../net/packets.dart';
 import '../net/rate.dart';
@@ -373,7 +374,10 @@ class Torrent {
       _later();
     }
     if (s.failure != null && failure == null) {
-      failure = '${s.failure is FileSystemException ? (s.failure as FileSystemException).message : s.failure}';
+      failure = switch (s.failure) {
+        final FileSystemException e => diskProblem(e),
+        final e => '$e',
+      };
       unawaited(_stop());
     }
     if (s.phase == Phase.downloading) _wasDownloading = true;

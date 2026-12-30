@@ -229,9 +229,7 @@ class Swarm {
         p.want[n] = max(p.want[n], want[f]);
       }
     }
-    for (var n = 0; ordered && n < i.pieces; n++) {
-      if (p.want[n] == Want.normal) p.want[n] = Want.now;
-    }
+    p.ordered = ordered;
     for (final (from, to) in plays) {
       p.want.fillRange(from.clamp(0, i.pieces), to.clamp(0, i.pieces), Want.play);
     }
@@ -604,9 +602,10 @@ class Swarm {
     final has = p.has;
     if (has == null || !p.want || p.gone || phase != Phase.downloading || ticks() < p.restUntil) return;
     if (!p.openToUs && p.free.isEmpty) return;
-    // while a player waits the queue is kept to about a second, so that order means something
+    // while a player waits, and when pieces are wanted in order, the queue is kept to about a second:
+    // with more, order means little and the next piece can sit behind minutes of a slow peer's work
     final playing = _playing;
-    final most = playing ? min(p.pipeline, max(32, p.down.rate ~/ blockSize + 8)) : p.pipeline;
+    final most = playing || ordered ? min(p.pipeline, max(32, p.down.rate ~/ blockSize + 8)) : p.pipeline;
     final room = most - p.asked.length;
     if (room <= 0 || p.asked.length > most * 3 ~/ 4) return;
     final now = ticks();

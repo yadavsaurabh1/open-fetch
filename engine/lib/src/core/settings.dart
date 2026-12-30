@@ -90,6 +90,10 @@ class Settings {
   /// Use every network that has internet for one download.
   bool combine = true;
   List<String> offNetworks = [];
+
+  /// Networks to use even when the check finds no internet on them: the check can be wrong where a
+  /// network blocks the address it asks.
+  List<String> trustedNetworks = [];
   bool metered = false, aroundVpn = false;
   String warpAddress = '127.0.0.1:1090', warpDownloads = Warp.fallback, warpTorrents = Warp.always;
 
@@ -143,6 +147,7 @@ class Settings {
       ..giveUpMinutes = m['giveUpMinutes'] as int? ?? d.giveUpMinutes
       ..combine = m['combine'] != false
       ..offNetworks = [...(m['offNetworks'] as List? ?? const []).map((e) => '$e')]
+      ..trustedNetworks = [...(m['trustedNetworks'] as List? ?? const []).map((e) => '$e')]
       ..metered = m['metered'] == true
       ..aroundVpn = m['aroundVpn'] == true
       ..warpAddress = m['warpAddress'] as String? ?? d.warpAddress
@@ -190,6 +195,7 @@ class Settings {
     'giveUpMinutes': giveUpMinutes,
     'combine': combine,
     'offNetworks': offNetworks,
+    'trustedNetworks': trustedNetworks,
     'metered': metered,
     'aroundVpn': aroundVpn,
     'warpAddress': warpAddress,

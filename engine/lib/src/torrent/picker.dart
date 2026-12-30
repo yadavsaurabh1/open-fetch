@@ -67,6 +67,10 @@ class Picker {
   final Uint16List seen;
   final Uint8List want;
   final Random _random;
+
+  /// From the start to the end within each level of [want], and not the rarest first.
+  bool ordered = false;
+
   final _active = <int, _Active>{};
   final _byPeer = <Object, Set<Block>>{};
 
@@ -180,7 +184,7 @@ class Picker {
     var ties = 0;
     for (var i = 0; i < pieces; i++) {
       if (want[i] != level || _active.containsKey(i) || !may(i)) continue;
-      if (level >= Want.now) return i; // being played: in order
+      if (ordered || level >= Want.now) return i;
       if (best == null || seen[i] < seen[best]) {
         best = i;
         ties = 1;

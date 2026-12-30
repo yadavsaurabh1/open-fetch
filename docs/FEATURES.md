@@ -83,7 +83,7 @@ gets its own window unless it is a task of its own (adding, creating a torrent).
 | Magnets, torrent files, choose files, priorities | all | have |
 | Peers, trackers, pieces shown | all | have |
 | Add trackers and peers by hand | qBittorrent | have |
-| Fetch in order, play while it downloads | qBittorrent, LibreTorrent | have |
+| Sequential download: a switch in the entry's buttons, in its menu, in the Files tab and when adding; also switched on later, and with files put first. Play while it downloads | qBittorrent, LibreTorrent | have (order tested against our own client as the seed; never in a real swarm) |
 | DHT, peer exchange, uTP, encryption | all | have |
 | Seeding limits by ratio and time | all | have |
 | Web seeds | qBittorrent | have |
@@ -116,6 +116,9 @@ gets its own window unless it is a task of its own (adding, creating a torrent).
 | One download over several networks at once | Turbo Download Manager, aria2 | have (never tried on two real networks) |
 | Mobile data only when allowed; Wi-Fi only | all Android | have |
 | Why each network is or is not used | none | have |
+| Use a network anyway when the internet check fails on it | none | have (29 Dec; tested with stand-in networks) |
+| Windows: keep Wi-Fi when a cable is plugged in (a switch on the Networks page that sets the Windows policy, with the question for administrator rights) | none | written, never run on Windows (29 Dec; tested with a stand-in for the registry. Holds from the next restart of Windows, and cannot change laptops that switch Wi-Fi off themselves) |
+| Speed test: each network alone, then all together, with what each one gave | OpenAir (one way at a time), Speedify | have (29 Dec; against Cloudflare's test servers. Tested with stand-in networks of known speed; never run on two real networks) |
 | OpenAir WARP: never, when direct fails, always, only | | have |
 | Proxy (SOCKS5, HTTP) with login | IDM, aria2, qBittorrent | have (password is kept as plain text in the settings file) |
 | Only when charging, pause below a battery level | Flud, LibreTorrent | later |
@@ -135,6 +138,7 @@ gets its own window unless it is a task of its own (adding, creating a torrent).
 | Installers: DMG, Windows setup, AppImage and tar with an install script, APKs per processor | all | have (written 29 Dec after OpenAir's; only the DMG was made and opened on a real machine) |
 | Updates itself from the GitHub release, signed list, checked package | OpenAir, qBittorrent asks only | have (tried for real on macOS and on the Android emulator: fetch, refuse a changed package, replace, start again. On Android the user allows installs from OpenFetch once, and Play Protect asks about a copy it has not seen. Windows and Linux written, never run) |
 | Small fixes install by themselves, bigger ones ask; can be switched off | OpenAir | have (same) |
+| A journal of what happened (starts, states, errors, networks, sleep, stalls) and "Save a report" under Settings, About | qBittorrent's log, OpenAir's report | have (29 Dec; the file never leaves the machine by itself) |
 
 ## 8. Look (Settings → General)
 
@@ -157,6 +161,7 @@ gets its own window unless it is a task of its own (adding, creating a torrent).
 | DASH `.mpd` | XDM | have (our own; protected and live streams are refused) |
 | Find the video in an ordinary web page | IDM, ADM | have (our own: video tags, stream and file links in the page and its scripts) |
 | YouTube and the other 1800 sites | Seal, YTDLnis | have on desktop (through yt-dlp when it is there; OpenFetch fetches it into its own folder on request and checks its checksum) |
+| ffmpeg fetched on request, for the qualities that come as picture and sound apart | Seal, YTDLnis (bundled) | have on Windows and Linux (29 Dec; from the FFmpeg-Builds of yt-dlp's makers, checksum compared, unpacked with our own zip reader or the system's tar, started once to see that it runs. Both real packages were fetched and unpacked on a Mac; never run on Windows or Linux). A Mac is pointed to Homebrew |
 | Choose quality, audio only | all | have |
 | Subtitles, thumbnail, title | Seal, YTDLnis | part (subtitles through yt-dlp, never run against a real site) |
 | Playlists: pick the items | Seal, 4K | part (written, one quality for all; not yet tried on a real playlist) |

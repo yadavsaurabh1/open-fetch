@@ -24,6 +24,7 @@ import '../download/task.dart';
 import '../files/disk.dart';
 import '../files/hash.dart';
 import '../files/names.dart';
+import '../files/zip.dart';
 import '../media/dash.dart';
 import '../media/hls.dart';
 import '../media/media.dart';
@@ -35,6 +36,7 @@ import '../net/network.dart' as net show usable;
 import '../net/portmap.dart';
 import '../net/rate.dart';
 import '../net/socks.dart';
+import '../net/windows.dart';
 import '../torrent/address.dart';
 import '../torrent/bencode.dart';
 import '../torrent/bits.dart';
@@ -45,6 +47,8 @@ import '../torrent/lsd.dart';
 import '../torrent/metainfo.dart';
 import '../torrent/picker.dart';
 import 'awake.dart';
+import 'journal.dart';
+import 'measure.dart';
 import 'rss.dart';
 import 'settings.dart';
 import 'store.dart';
@@ -132,8 +136,10 @@ class Item {
 
   /// Why it does not run although it is wanted: queue, schedule, network, metered, warp, retry.
   String waiting = '';
-  int _retryAt = 0, _still = 0, _lastGot = -1;
-  bool _tryWarp = false, _gone = false, _trackers = false;
+  int _retryAt = 0, _still = 0, _lastGot = -1, _gotAt = 0, _gotSeen = -1;
+  bool _tryWarp = false, _gone = false, _trackers = false, _quiet = false;
+  String _told = '';
+  Object? _toldLine;
   Future<void> _saving = Future.value();
   Item._(this.id, {this.file, this.torrent, this.media, this.want = false});
 
@@ -192,6 +198,9 @@ class Core {
   final _random = Random.secure();
 
   Core._(this.dir, this.settings);
+
+  late final journal = Journal(dir)..clock = (() => clock());
+  int _jottedAt = 0;
 
   Limiter get down => _ts.down;
   Limiter get up => _ts.up;
@@ -267,12 +276,25 @@ class Core {
       _watchFeeds();
       _watchFolder();
     });
+    // what the entries said before this start is in the journal already
+    for (final it in items) {
+      it._toldLine = (it.file?.log ?? it.media?.log)?.lastOrNull ?? it.torrent?.log.lastOrNull;
+    }
+    journal.note(
+      'Started on ${Platform.operatingSystem} ${Platform.operatingSystemVersion} with ${items.length} in the list. ${_networkWords()}',
+    );
+    unawaited(_readPolicy());
     await _step();
   }
 
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    measure?.stop();
+    _jot();
+    journal
+      ..note('Closed')
+      ..flush();
     _timer?.cancel();
     _netTimer?.cancel();
     _feedTimer?.cancel();
@@ -571,7 +593,7 @@ class Core {
         }
         final up = [
           for (final n in allowed)
-            if (!down.containsKey(n.id)) n,
+            if (!down.containsKey(n.id) || s.trustedNetworks.contains(n.id)) n,
         ];
         // when the check itself cannot get out, it says nothing about the networks
         if (up.isNotEmpty) allowed = up;
@@ -589,6 +611,7 @@ class Core {
       offline = down;
       warpUp = warp;
       if (_names(allowed) != before || warp != warpBefore || !identical(_proxy, proxyBefore)) {
+        if (_timer != null) journal.note('The networks changed. ${_networkWords()}');
         for (final it in items) {
           if (it._retryAt != 0) it._retryAt = 1;
         }
@@ -612,6 +635,10 @@ class Core {
 
   List<Network> _networksFor(Item it) {
     if (it.isTorrent) return _torrentsMayRun ? [_torrentRoute()] : const [];
+    return _downloadNetworks(tryWarp: it._tryWarp);
+  }
+
+  List<Network> _downloadNetworks({bool tryWarp = false}) {
     if (_proxied(false)) return _proxy == null ? const [] : [_proxy!];
     final at = settings.warp;
     final warp = at == null ? null : Network.warp(at);
@@ -621,7 +648,7 @@ class Core {
       case Warp.always:
         if (warpUp && warp != null) return [warp];
       case Warp.fallback:
-        if (it._tryWarp && warpUp && warp != null) return [...usable, warp];
+        if (tryWarp && warpUp && warp != null) return [...usable, warp];
     }
     return usable;
   }
@@ -631,6 +658,128 @@ class Core {
     if ((it.isTorrent ? settings.warpTorrents : settings.warpDownloads) == Warp.only) return 'warp';
     if (!settings.metered && all.any((n) => n.metered)) return 'metered';
     return 'network';
+  }
+
+  // --- speed test ---
+
+  Measure? measure;
+
+  /// For tests: somewhere else to measure against.
+  Uri? measureServer;
+
+  /// Measures the networks downloads go over, each alone and then all at once. The result fills in
+  /// under `speedTest` in [state] while it runs.
+  void startSpeedTest({bool upload = true}) {
+    if (measure?.running == true) return;
+    final nets = _downloadNetworks();
+    if (nets.isEmpty) throw const Refused('No network is usable right now');
+    final m = measure = Measure(nets, server: measureServer, upload: upload, onChange: () => onChange?.call());
+    journal.note('Speed test over ${nets.map((n) => n.name).join(', ')}');
+    unawaited(
+      m.run().whenComplete(() {
+        journal.note(
+          'Speed test: ${[for (final r in m.rows) '${r.name} ${r.error ?? '${((r.down ?? 0) * 8 / 1e6).toStringAsFixed(1)} down, ${((r.up ?? 0) * 8 / 1e6).toStringAsFixed(1)} up Mbit/s'}'].join('; ')}',
+        );
+      }),
+    );
+  }
+
+  void stopSpeedTest() => measure?.stop();
+
+  // --- the journal ---
+
+  String _networkWords() => [
+    usable.isEmpty ? 'No network is usable' : 'In use: ${usable.map((n) => n.name).join(', ')}',
+    if (all.length > usable.length) 'seen: ${all.map((n) => '${n.name}${n.metered ? ' (metered)' : ''}').join(', ')}',
+    if (offline.isNotEmpty) 'without internet: ${offline.entries.map((e) => '${e.key} (${e.value})').join(', ')}',
+    if (vpn != null) 'VPN: $vpn',
+    if (warpUp) 'WARP answers',
+    if (proxyProblem.isNotEmpty) 'proxy: $proxyProblem',
+  ].join('. ');
+
+  String _label(Item it) {
+    final name = '${row(it)['name']}';
+    return '[${it.id.length > 6 ? it.id.substring(0, 6) : it.id}] ${name.length > 60 ? '${name.substring(0, 60)}...' : name}';
+  }
+
+  /// Writes down what changed since the last look: states, new lines of each entry's own log,
+  /// downloads that get nothing, and stretches in which the program did not run at all.
+  void _jot() {
+    final wall = clock().millisecondsSinceEpoch;
+    if (_jottedAt != 0 && wall - _jottedAt > 20000) {
+      journal.note('Nothing ran for ${(wall - _jottedAt) ~/ 1000} s: the machine slept or the program was held up');
+    }
+    _jottedAt = wall;
+    for (final it in items) {
+      final t = it.torrent;
+      final fault = it.file?.fault?.text ?? it.media?.fault?.text ?? t?.failure;
+      final state = [
+        it.status,
+        if (it.want) 'wanted',
+        if (it.waiting.isNotEmpty) 'waits for ${it.waiting}',
+        ?fault,
+      ].join(', ');
+      final lines = [
+        for (final e in it.file?.log ?? it.media?.log ?? const <Event>[]) (e as Object, '${e.level}: ${e.text}'),
+        for (final e in t?.log ?? const <LogLine>[]) (e as Object, '${e.level}: ${e.text}'),
+      ];
+      final from = lines.indexWhere((l) => identical(l.$1, it._toldLine)) + 1;
+      if (state == it._told && from == lines.length && !it.want) continue;
+      final label = _label(it);
+      for (final l in lines.skip(from)) {
+        journal.note('$label: ${l.$2}');
+      }
+      if (lines.isNotEmpty) it._toldLine = lines.last.$1;
+      if (state != it._told) {
+        final got = it.file?.got ?? it.media?.got ?? t!.got, size = it.file?.size ?? t?.size ?? -1;
+        journal.note('$label is now $state, $got of ${size < 0 ? 'an unknown number of' : size} bytes');
+        it._told = state;
+      }
+      final got = it.file?.got ?? it.media?.got ?? t!.got;
+      final running = it.want && it.waiting.isEmpty && _counts(it) && it.status != 'checking';
+      if (!running || got != it._gotSeen) {
+        if (it._quiet && running) journal.note('$label gets data again');
+        it
+          .._quiet = false
+          .._gotSeen = got
+          .._gotAt = wall;
+      } else if (!it._quiet && wall - it._gotAt > 60000) {
+        it._quiet = true;
+        journal.note('$label got nothing for a minute, with ${row(it)['conns']} connections');
+      }
+    }
+  }
+
+  /// The journal with what is known about this machine in front of it, for sending to whoever
+  /// looks into a problem.
+  String report({String app = ''}) {
+    final out = StringBuffer()
+      ..writeln('OpenFetch report, ${clock()}')
+      ..writeln(app.isEmpty ? 'Version not known' : app)
+      ..writeln(
+        '${Platform.operatingSystem} ${Platform.operatingSystemVersion}, ${Platform.numberOfProcessors} processors',
+      )
+      ..writeln(_networkWords())
+      ..writeln('${items.length} in the list, $busy running')
+      ..writeln(torrentProblem.isEmpty ? 'Torrents: port ${_client?.port ?? 'not open'}' : 'Torrents: $torrentProblem');
+    if (keepsBoth != null) out.writeln('Windows ${keepsBoth! ? 'is told to keep' : 'may drop'} Wi-Fi next to a cable');
+    for (final it in items) {
+      out.writeln('${_label(it)}: ${it._told}');
+    }
+    try {
+      final trouble = File(_path('trouble.log'));
+      if (trouble.existsSync()) {
+        out
+          ..writeln('\n--- errors nothing was prepared for ---')
+          ..writeln(trouble.readAsStringSync());
+      }
+    } on FileSystemException {
+      // then without them
+    }
+    out
+      ..writeln('\n--- what happened ---')
+      ..write(journal.read());
+    return out.toString();
   }
 
   // --- the queue ---
@@ -746,6 +895,7 @@ class Core {
     } finally {
       _stepping = false;
     }
+    _jot();
     onChange?.call();
     if (_again) {
       _again = false;
@@ -921,7 +1071,8 @@ class Core {
     if (findTool != null) return findTool!(name);
     if (Platform.isAndroid || Platform.isIOS) return null;
     if (_programs[name] case (final until, final path) when until > ticks()) return path;
-    final path = findProgram(name, extra: ['$dir${Platform.pathSeparator}tools']);
+    final tools = '$dir${Platform.pathSeparator}tools';
+    final path = findProgram(name, extra: [tools, '$tools${Platform.pathSeparator}ffmpeg-build']);
     _programs[name] = (ticks() + 30000, path);
     return path;
   }
@@ -949,16 +1100,265 @@ class Core {
     }
   }
 
-  /// Where yt-dlp is published by its makers.
-  String toolSource = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download';
-  Future<String>? _getting;
+  // --- Windows and its habit of dropping Wi-Fi when a cable goes in ---
 
-  /// Fetches yt-dlp into the app's own folder, compares it with the published checksum, and
-  /// says where it is. Nothing outside the app's folder is touched.
+  /// Tests put a stand-in for Windows here.
+  BothNetworks? windows = Platform.isWindows ? BothNetworks() : null;
+
+  /// Whether Windows is told to keep every network. Null where the question does not come up.
+  bool? keepsBoth;
+
+  Future<void> _readPolicy() async {
+    final w = windows;
+    if (w == null) return;
+    keepsBoth = await w.read();
+  }
+
+  /// Tells Windows to keep Wi-Fi next to a cable, or to go back to its own way. Windows asks the
+  /// user for administrator rights.
+  Future<bool> keepBoth(bool on) async {
+    final w = windows;
+    if (w == null) throw const Refused('Only Windows drops one network for another');
+    try {
+      await w.set(on);
+    } on PolicyProblem catch (e) {
+      journal.note('Keeping both networks: ${e.text}');
+      throw Refused(e.text);
+    } finally {
+      await _readPolicy();
+    }
+    journal.note(
+      on ? 'Windows was told to keep Wi-Fi next to a cable' : 'Windows decides about Wi-Fi next to a cable again',
+    );
+    return keepsBoth == true;
+  }
+
+  /// Where yt-dlp is published by its makers, and where they publish ffmpeg for Windows and Linux.
+  String toolSource = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download';
+  String ffmpegSource = 'https://github.com/yt-dlp/FFmpeg-Builds/releases/latest/download';
+
+  /// The system helper programs are fetched for. Tests say another one here, and whether what
+  /// came is started once to see that it runs.
+  String toolSystem = Platform.operatingSystem;
+  bool? triesTool;
+  final _getting = <String, Future<String>>{};
+  Download? _package;
+  String _toolStep = '';
+  bool _toolStopped = false;
+  Completer<void>? _toolOver;
+
+  /// Fetches yt-dlp or ffmpeg into the app's own folder, compares it with the published checksum,
+  /// and says where it is. Nothing outside the app's folder is touched.
   Future<String> getTool(String name) async {
-    if (name != 'yt-dlp') throw const Refused('Only yt-dlp can be fetched from here');
-    if (Platform.isAndroid || Platform.isIOS) throw const Refused('Phones cannot run yt-dlp');
-    return _getting ??= _getTool().whenComplete(() => _getting = null);
+    if (name != 'yt-dlp' && name != 'ffmpeg') throw const Refused('Only yt-dlp and ffmpeg can be fetched from here');
+    if (Platform.isAndroid || Platform.isIOS) throw Refused('Phones cannot run $name');
+    return _getting[name] ??= (name == 'ffmpeg' ? _getFfmpeg() : _getTool()).whenComplete(() {
+      _getting.remove(name);
+    });
+  }
+
+  /// How far the fetching of ffmpeg is. Null when none is on its way.
+  Map<String, Object?>? get toolState => _toolStep.isEmpty
+      ? null
+      : {
+          'name': 'ffmpeg',
+          'step': _toolStep,
+          'got': _package?.got ?? 0,
+          'size': _package?.size ?? -1,
+          'speed': _package?.speed.rate ?? 0,
+        };
+
+  /// Gives up the fetching of ffmpeg and throws away what came so far.
+  Future<void> stopTool() async {
+    _toolStopped = true;
+    await _package?.pause();
+    if (_toolOver?.isCompleted == false) _toolOver!.complete();
+  }
+
+  /// The package of ffmpeg for a system, or null where its makers have none.
+  static String? ffmpegPackage(String system, {required bool arm}) => switch (system) {
+    'windows' => 'ffmpeg-master-latest-win${arm ? 'arm64' : '64'}-gpl-shared.zip',
+    'linux' => 'ffmpeg-master-latest-linux${arm ? 'arm64' : '64'}-gpl.tar.xz',
+    _ => null,
+  };
+
+  Future<String> _getFfmpeg() async {
+    final file = ffmpegPackage(toolSystem, arm: Platform.version.contains('arm64'));
+    if (file == null) {
+      throw const Refused(
+        'The makers of yt-dlp publish ffmpeg for Windows and Linux only. On a Mac, Homebrew has it: brew install ffmpeg',
+      );
+    }
+    final sep = Platform.pathSeparator;
+    final folder = Directory('$dir${sep}tools'), fresh = Directory('${folder.path}${sep}ffmpeg-new');
+    final exe = toolSystem == 'windows' ? '.exe' : '';
+    _toolStopped = false;
+    _toolStep = 'Asking for the checksum';
+    Download? d;
+    void clear() {
+      for (final f in folder.existsSync() ? folder.listSync() : const <FileSystemEntity>[]) {
+        final name = f.path.split(sep).last;
+        try {
+          if (name.startsWith('ffmpeg-master-') || name == 'ffmpeg-new' || name == 'ffmpeg-old') {
+            f.deleteSync(recursive: true);
+          }
+        } on FileSystemException {
+          // in the way next time as well, and said then
+        }
+      }
+    }
+
+    try {
+      final String want;
+      try {
+        final sums = utf8.decode(await _fetch('$ffmpegSource/checksums.sha256', most: 1 << 20), allowMalformed: true);
+        want = sums
+            .split('\n')
+            .map((l) => l.trim().split(RegExp(r'\s+')))
+            .firstWhere((p) => p.length == 2 && p[1] == file, orElse: () => const [''])[0]
+            .toLowerCase();
+      } catch (e) {
+        throw Refused('ffmpeg could not be fetched: ${_words(e)}');
+      }
+      if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(want)) {
+        throw Refused('The list of checksums does not name $file. Nothing was fetched.');
+      }
+      if (_toolStopped) throw const Refused('Stopped');
+      folder.createSync(recursive: true);
+      clear();
+      final probe = Item._('');
+      final over = _toolOver = Completer<void>();
+      d = _package =
+          Download(
+              DownloadEnv(
+                networks: () => _networksFor(probe),
+                config: _env(() => probe).config,
+                limiter: down,
+                save: (_) {},
+              ),
+              id: 'ffmpeg',
+              url: Uri.parse('$ffmpegSource/$file'),
+              dir: folder.path,
+            )
+            ..asName = file
+            ..checksum = 'sha256:$want';
+      d.onChange = () {
+        final s = d!.status;
+        if (s == DownloadStatus.checking) _toolStep = 'Comparing the checksum';
+        if (over.isCompleted || s == DownloadStatus.running || s == DownloadStatus.checking) return;
+        over.complete();
+      };
+      _toolStep = 'Fetching';
+      await d.start();
+      await over.future;
+      if (_toolStopped) throw const Refused('Stopped');
+      if (d.status != DownloadStatus.done) {
+        final f = d.fault;
+        throw Refused(
+          f?.code == Fault.checksum
+              ? 'What came is not what was published: the checksum is different. Nothing was kept.'
+              : 'ffmpeg could not be fetched: ${f?.text ?? 'it stopped'}',
+        );
+      }
+      _toolStep = 'Unpacking';
+      fresh.createSync();
+      if (file.endsWith('.zip')) {
+        await _unzipFfmpeg(d.path, fresh.path);
+      } else {
+        await _untarFfmpeg(d.path, fresh.path);
+      }
+      if (!File('${fresh.path}${sep}ffmpeg$exe').existsSync()) {
+        throw const Refused('The package came whole, but there is no ffmpeg in it. Nothing was kept.');
+      }
+      if (triesTool ?? toolSystem == Platform.operatingSystem) {
+        final String said;
+        try {
+          final r = await Process.run('${fresh.path}${sep}ffmpeg$exe', const ['-version']);
+          said = r.exitCode == 0 ? '' : '${r.stderr}'.trim().split('\n').last;
+        } on ProcessException catch (e) {
+          throw Refused('ffmpeg was fetched, but does not start on this machine: ${e.message}. Nothing was kept.');
+        }
+        if (said.isNotEmpty) {
+          throw Refused('ffmpeg was fetched, but does not run on this machine: $said. Nothing was kept.');
+        }
+      }
+      final place = Directory('${folder.path}${sep}ffmpeg-build'), old = Directory('${folder.path}${sep}ffmpeg-old');
+      try {
+        if (place.existsSync()) place.renameSync(old.path);
+        fresh.renameSync(place.path);
+      } on FileSystemException catch (e) {
+        throw Refused('The ffmpeg that is there could not be replaced, it may be at work. ${diskProblem(e)}');
+      }
+      _programs.clear();
+      journal.note('ffmpeg was fetched into ${place.path}');
+      return '${place.path}${sep}ffmpeg$exe';
+    } on Refused catch (e) {
+      if (e.text != 'Stopped') journal.note('Fetching ffmpeg: ${e.text}');
+      rethrow;
+    } on FileSystemException catch (e) {
+      journal.note('Fetching ffmpeg: ${diskProblem(e)}');
+      throw Refused(diskProblem(e));
+    } finally {
+      try {
+        await d?.delete(file: true);
+      } catch (_) {
+        // cleared below all the same
+      }
+      _package = null;
+      _toolStep = '';
+      clear();
+    }
+  }
+
+  Future<void> _unzipFfmpeg(String from, String to) async {
+    final Zip z;
+    try {
+      z = await Zip.open(from);
+    } on ZipProblem catch (e) {
+      throw Refused('The package could not be unpacked: ${e.text}');
+    }
+    try {
+      for (final e in z.entries) {
+        final m = RegExp(r'^(?!\.)[^/\\]+/bin/([^/\\]+\.(?:exe|dll))$', caseSensitive: false).firstMatch(e.name);
+        if (m == null || m[1]!.toLowerCase() == 'ffplay.exe') continue;
+        await z.write(e, '$to${Platform.pathSeparator}${m[1]}');
+      }
+    } on ZipProblem catch (e) {
+      throw Refused('The package could not be unpacked: ${e.text}');
+    } finally {
+      await z.close();
+    }
+  }
+
+  /// The Linux package is a tar packed with xz, which the system's own tar opens.
+  Future<void> _untarFfmpeg(String from, String to) async {
+    Future<String> tar(List<String> args) async {
+      final ProcessResult r;
+      try {
+        r = await Process.run('tar', args);
+      } on ProcessException {
+        throw const Refused('The package could not be unpacked: there is no tar on this machine');
+      }
+      if (r.exitCode != 0) {
+        final why = '${r.stderr}'.trim().split('\n').where((l) => l.trim().isNotEmpty).firstOrNull ?? 'no reason given';
+        throw Refused('The package could not be unpacked. tar said: $why');
+      }
+      return '${r.stdout}';
+    }
+
+    final inside = (await tar(['-tf', from]))
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => RegExp(r'^[^/]+/bin/ff(mpeg|probe)$').hasMatch(l) && !l.contains('..'))
+        .toList();
+    if (inside.isEmpty) return;
+    await tar(['-xf', from, '-C', to, ...inside]);
+    for (final name in inside) {
+      final f = File('$to/$name');
+      await f.rename('$to/${name.split('/').last}');
+    }
+    Directory('$to/${inside.first.split('/').first}').deleteSync(recursive: true);
+    await Process.run('chmod', ['755', for (final name in inside) '$to/${name.split('/').last}']);
   }
 
   Future<String> _getTool() async {
@@ -1497,6 +1897,8 @@ class Core {
   }
 
   Future<void> remove(String id, {bool files = false}) async {
+    final gone = items.where((i) => i.id == id).firstOrNull;
+    if (gone != null) journal.note('${_label(gone)} was removed${files ? ', with its files' : ''}');
     final it = item(id);
     it
       ..want = false
@@ -1944,12 +2346,21 @@ class Core {
     ],
     'vpn': vpn,
     'warp': warpUp,
+    'speedTest': measure?.toJson(),
     'port': _client?.port,
     'nodes': _client?.dht?.size ?? 0,
     'problem': torrentProblem.isEmpty ? null : torrentProblem,
     'tools': {
       for (final n in const ['yt-dlp', 'ffmpeg', 'deno']) n: program(n),
     },
+    'fetchable': [
+      if (!Platform.isAndroid && !Platform.isIOS) ...[
+        'yt-dlp',
+        if (ffmpegPackage(toolSystem, arm: false) != null) 'ffmpeg',
+      ],
+    ],
+    'tool': toolState,
+    'keepsBoth': keepsBoth,
   };
 
   int? _freeNow() {
@@ -2046,6 +2457,7 @@ class Core {
       'finished': t.finishedAt,
       'ratio': t.ratio,
       'uploaded': t.uploaded,
+      'ordered': t.ordered,
     };
   }
 
@@ -2153,7 +2565,6 @@ class Core {
       'pieceSize': i?.pieceSize ?? 0,
       'have': t.have == null ? null : base64.encode(t.have!.bytes),
       'private': i?.private ?? false,
-      'ordered': t.ordered,
       'downloaded': t.downloaded,
       'wasted': t.wasted,
       'limitDown': t.downLimit,

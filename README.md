@@ -18,6 +18,14 @@ After that OpenFetch updates itself. It asks GitHub for the newest release a few
 whose list is signed by the release run and whose checksum fits. Small fixes go in by themselves when nothing is
 downloading; bigger ones ask first. Both can be switched off under Settings, About.
 
+## What it sends, and where
+
+OpenFetch has no account, no analytics and no servers of its own. Besides the servers, trackers and peers of your
+downloads it talks to GitHub (updates, and yt-dlp and ffmpeg when you ask for them), to `connectivitycheck.gstatic.com` (which
+networks have internet), to SponsorBlock when that switch is on, and to Cloudflare's test servers
+(`speed.cloudflare.com`) when you press Test on the Networks page. The journal behind "Save a report" stays in a file
+on your machine until you send it to someone yourself.
+
 ## Build it yourself
 
 - `flutter run -d macos` starts the app.

@@ -34,6 +34,15 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final desktop = !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
   final app = App();
+  final before = FlutterError.onError;
+  FlutterError.onError = (d) {
+    app.mistake(d.exception, d.stack);
+    before?.call(d);
+  };
+  PlatformDispatcher.instance.onError = (e, trace) {
+    app.mistake(e, trace);
+    return false;
+  };
   Desk? desk;
   if (desktop) {
     final stateDir = '${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}state';

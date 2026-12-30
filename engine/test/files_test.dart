@@ -169,6 +169,48 @@ void main() {
     expect(paths.map((p) => p.toLowerCase()).toSet().length, 6);
   });
 
+  test('a file that was never made is written to all the same, folder and all', () async {
+    final t = torrent([
+      (['a'], 20000),
+      (['deep', 'er', 'b'], 9000),
+      (['c'], 30000),
+    ]);
+    final s = TorrentStorage(t.info, dir.path);
+    s.create(0);
+    // the second piece holds the end of a, all of b and the start of c
+    await s.write(1, 0, Uint8List.sublistView(t.all, 16384, 32768));
+    expect(await s.check(1), true);
+    expect(File('${dir.path}/T/deep/er/b.part').lengthSync(), 9000);
+    await s.close();
+  });
+
+  test('many files, few of them open at a time', () async {
+    final t = torrent([
+      for (var i = 0; i < 300; i++) (['f$i'], 700),
+    ]);
+    final s = TorrentStorage(t.info, dir.path), have = Bits(t.info.pieces);
+    var most = 0;
+    await Future.wait([
+      for (var p = 0; p < t.info.pieces; p++)
+        () async {
+          final at = p * 16384;
+          await s.write(p, 0, Uint8List.sublistView(t.all, at, at + t.info.sizeOf(p)));
+          most = max(most, s.open);
+          expect(await s.check(p), true, reason: 'piece $p');
+          have[p] = true;
+        }(),
+    ]);
+    expect(most, lessThanOrEqualTo(TorrentStorage.mostOpen + 1));
+    expect(s.open, lessThanOrEqualTo(TorrentStorage.mostOpen));
+    expect((await s.settle(have)).length, 300);
+    for (var p = 0; p < t.info.pieces; p++) {
+      expect(await s.check(p), true, reason: 'piece $p after the files have their names');
+    }
+    expect(s.open, lessThanOrEqualTo(TorrentStorage.mostOpen));
+    expect(File('${dir.path}/T/f299').readAsBytesSync(), t.all.sublist(299 * 700));
+    await s.close();
+  });
+
   test('a file that vanished does not count as downloaded', () async {
     final t = torrent([
       (['a'], 40000),
