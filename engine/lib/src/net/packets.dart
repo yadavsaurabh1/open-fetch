@@ -19,6 +19,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../torrent/address.dart';
+import 'outbox.dart';
 import 'rate.dart';
 import 'socks.dart';
 
@@ -40,6 +41,7 @@ class Packets {
   bool _joining = false;
   int _retry = 0;
   int sent = 0, received = 0, reopened = 0;
+  final _out = Outbox();
 
   Packets._(this._on, this._port, this.via, this.onPacket);
 
@@ -134,10 +136,13 @@ class Packets {
         _dead.remove(at);
       }
     }
-    _last = (to, port);
-    final n = s.send(data, to, port);
-    sent += n;
-    return n > 0;
+    return _out.add(() {
+      if (!identical(s, _direct)) return -1;
+      _last = (to, port);
+      final n = s.send(data, to, port);
+      sent += n;
+      return n;
+    });
   }
 
   bool _through(Socks proxy, Uint8List data, InternetAddress to, int port) {
@@ -148,15 +153,15 @@ class Packets {
       return false;
     }
     final head = [0, 0, 0, to.type == InternetAddressType.IPv4 ? 1 : 4, ...to.rawAddress, port >> 8, port & 0xff];
-    final n = r.socket.send(
-      Uint8List(head.length + data.length)
-        ..setAll(0, head)
-        ..setAll(head.length, data),
-      r.to.ip,
-      r.to.port,
-    );
-    sent += n;
-    return n > 0;
+    final packet = Uint8List(head.length + data.length)
+      ..setAll(0, head)
+      ..setAll(head.length, data);
+    return _out.add(() {
+      if (r.over) return -1;
+      final n = r.socket.send(packet, r.to.ip, r.to.port);
+      sent += n;
+      return n;
+    });
   }
 
   Future<void> _join(Socks proxy) async {
@@ -217,6 +222,7 @@ class Packets {
 
   void close() {
     _closed = true;
+    _out.close();
     _hangUp();
     _direct?.close();
     _direct = null;

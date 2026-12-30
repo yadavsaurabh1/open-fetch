@@ -23,6 +23,7 @@ import 'package:openfetch_engine/src/net/http.dart';
 import 'package:openfetch_engine/src/net/link.dart';
 import 'package:openfetch_engine/src/net/native.dart';
 import 'package:openfetch_engine/src/net/network.dart';
+import 'package:openfetch_engine/src/net/outbox.dart';
 import 'package:openfetch_engine/src/net/packets.dart';
 import 'package:openfetch_engine/src/net/rate.dart';
 import 'package:openfetch_engine/src/net/socks.dart';
@@ -284,6 +285,54 @@ void main() {
       '\nHardware Port: Wi-Fi\nDevice: en0\nEthernet Address: 00\n\nHardware Port: iPhone USB\nDevice: en7\n',
     );
     expect((portKind(ports['en0']!), portKind(ports['en7']!), ports.length), (NetKind.wifi, NetKind.mobile, 2));
+  });
+
+  test('a phone plugged into a Mac gets its name at once, not half a minute later', () async {
+    var asked = 0, plugged = false;
+    final names = PortNames(() async {
+      asked++;
+      return 'Hardware Port: Wi-Fi\nDevice: en0\n${plugged ? '\nHardware Port: Pixel 7a\nDevice: en5\n' : ''}';
+    });
+    expect(await names.of(['en0'], 1000), {'en0': 'Wi-Fi'});
+    await names.of(['en0'], 4000);
+    await names.of(['en0', 'utun3'], 7000);
+    expect(asked, 1, reason: 'nothing new, and a tunnel never has a port');
+
+    plugged = true;
+    expect((await names.of(['en0', 'en5'], 10000))['en5'], 'Pixel 7a');
+    expect(asked, 2);
+    await names.of(['en0', 'en5'], 13000);
+    expect(asked, 2);
+
+    // a bridge of a virtual machine never gets a name: asking stops after a quarter of a minute
+    await names.of(['en0', 'en5', 'bridge100'], 16000);
+    await names.of(['en0', 'en5', 'bridge100'], 19000);
+    expect(asked, 4);
+    await names.of(['en0', 'en5', 'bridge100'], 31500);
+    await names.of(['en0', 'en5', 'bridge100'], 34500);
+    expect(asked, 4);
+    await names.of(['en0', 'en5', 'bridge100'], 62000);
+    expect(asked, 5, reason: 'and every half minute anyway');
+
+    // the port is not listed yet when the interface shows up: asked again on the next look
+    plugged = false;
+    final slow = PortNames(() async {
+      asked++;
+      return 'Hardware Port: Wi-Fi\nDevice: en0\n${plugged ? '\nHardware Port: Pixel 7a\nDevice: en5\n' : ''}';
+    });
+    await slow.of(['en0', 'en5'], 1000);
+    plugged = true;
+    expect((await slow.of(['en0', 'en5'], 4000))['en5'], 'Pixel 7a');
+
+    // networksetup fails once: what was known stays
+    var broken = false;
+    final shaky = PortNames(() async => broken ? null : 'Hardware Port: Wi-Fi\nDevice: en0\n');
+    await shaky.of(['en0'], 1000);
+    broken = true;
+    expect(await shaky.of(['en0'], 40000), {'en0': 'Wi-Fi'});
+  });
+
+  test('the rest of the network tables', () {
     expect(
       defaultRoutes(
         'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\nwlan0\t00000000\t0100A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\ndocker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n',
@@ -343,6 +392,82 @@ void main() {
   });
 
   group('packets', () {
+    test('what a socket does not take at once waits and leaves in order', () async {
+      // like Windows: one at a time, free again a moment later
+      var busy = false;
+      final left = <int>[];
+      int take(int n) {
+        if (busy) return 0;
+        busy = true;
+        Timer(const Duration(milliseconds: 1), () => busy = false);
+        left.add(n);
+        return 1;
+      }
+
+      final out = Outbox(room: 5);
+      addTearDown(out.close);
+      expect(
+        [for (var i = 0; i < 8; i++) out.add(() => take(i))],
+        [true, true, true, true, true, true, false, false],
+        reason: 'one leaves, five wait, and there is no room for more',
+      );
+      await until('all six', () => left.length == 6, seconds: 5);
+      expect(left, [0, 1, 2, 3, 4, 5]);
+      expect(out.waiting, 0);
+
+      // one that cannot be sent at all is dropped, and the rest goes on
+      expect(out.add(() => throw const SocketException('no way there')), false);
+      expect(out.add(() => take(10)), true);
+      expect(out.add(() => take(11)), true);
+      expect(out.add(() => throw const SocketException('no way there')), true, reason: 'not known yet');
+      expect(out.add(() => -1), true);
+      expect(out.add(() => take(12)), true);
+      await until('the rest', () => left.length == 9, seconds: 5);
+      expect(left.sublist(6), [10, 11, 12]);
+      expect(out.waiting, 0);
+
+      // a socket that takes nothing any more is given up, and does not hold the next ones for ever
+      var asked = 0;
+      final dead = Outbox();
+      addTearDown(dead.close);
+      final took = Stopwatch()..start();
+      expect(dead.add(() => 0 * asked++), true);
+      expect(dead.add(() => take(13)), true);
+      await until('giving up', () => dead.waiting == 0, seconds: 5);
+      expect(took.elapsedMilliseconds, inInclusiveRange(240, 2000));
+      expect(asked, greaterThan(20));
+      expect(left.contains(13), false);
+      expect(dead.add(() => take(14)), true);
+      expect(left.last, 14);
+
+      // closed: nothing is taken and what waited is forgotten
+      busy = true;
+      final shut = Outbox();
+      expect(shut.add(() => take(15)), true);
+      shut.close();
+      expect(shut.add(() => take(16)), false);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(left.last, 14);
+    });
+
+    test('a burst leaves whole and in order, also where the system takes one packet at a time', () async {
+      final got = <int>[];
+      final a = await Packets.open(0, onPacket: (d, _, _) => got.add(d[0] << 8 | d[1]));
+      final b = await Packets.open(0);
+      addTearDown(() {
+        a.close();
+        b.close();
+      });
+      for (var i = 0; i < 300; i++) {
+        final packet = Uint8List(200)
+          ..[0] = i >> 8
+          ..[1] = i & 0xff;
+        expect(b.send(packet, here, a.port), true);
+      }
+      await until('all of them', () => got.length == 300, seconds: 10, why: () => 'got ${got.length}');
+      expect(got, [for (var i = 0; i < 300; i++) i]);
+    });
+
     test('an unreachable address does not stop the rest', () async {
       final got = <String>[], bad = <String>[];
       final a = await Packets.open(0, onPacket: (d, _, _) => got.add(utf8.decode(d)));

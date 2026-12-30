@@ -15,6 +15,7 @@
 //    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:openfetch_engine/src/torrent/address.dart';
@@ -42,11 +43,10 @@ void main() {
 
   Uint8List hash(int n) => Uint8List.fromList(List.filled(20, n));
 
-  setUp(() async {
-    final s = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
-    gport = s.port;
-    s.close();
-  });
+  // A port nobody is on, without opening it first to see: a socket that was just closed holds its
+  // port a moment longer, and a node that comes then is left deaf on IPv4. The system does not hand
+  // these numbers out by itself, so the tests that run next to this one do not land here either.
+  setUp(() => gport = 20000 + Random().nextInt(10000));
 
   Future<(Lsd, List<String>)> node(int port, {Duration every = const Duration(minutes: 1), int perSecond = 50}) async {
     final got = <String>[];

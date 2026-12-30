@@ -20,6 +20,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../net/outbox.dart';
 import '../net/rate.dart';
 import 'address.dart';
 import 'metainfo.dart' show hex, unhex;
@@ -46,6 +47,7 @@ class Lsd {
   var _ifs = <NetworkInterface>[];
   int _listed = 0, _second = 0, _given = 0;
   bool _closed = false;
+  final _out = Outbox();
 
   Lsd._(
     this.port,
@@ -170,26 +172,19 @@ class Lsd {
   }
 
   void _send(RawDatagramSocket s, InternetAddress g, List<int> data) {
-    if (_ifs.isEmpty) {
-      try {
-        s.send(data, g, _gport);
-      } on Object {
-        return;
-      }
-    }
+    if (_ifs.isEmpty) _out.add(() => s.send(data, g, _gport));
     for (final i in _ifs) {
       final a = i.addresses.where((a) => a.type == g.type).firstOrNull;
       if (a == null) continue;
-      try {
+      // one after the other: the choice of network holds for the packet that follows it
+      _out.add(() {
         s.setRawOption(
           _v6(s)
               ? RawSocketOption.fromInt(RawSocketOption.levelIPv6, RawSocketOption.IPv6MulticastInterface, i.index)
               : RawSocketOption(RawSocketOption.levelIPv4, RawSocketOption.IPv4MulticastInterface, a.rawAddress),
         );
-        s.send(data, g, _gport);
-      } on Object {
-        continue;
-      }
+        return s.send(data, g, _gport);
+      });
     }
   }
 
@@ -242,6 +237,7 @@ class Lsd {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _out.close();
     for (final s in _socks) {
       s.close();
     }

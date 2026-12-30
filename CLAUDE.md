@@ -72,6 +72,10 @@ links caught from the browser).
 - `tools/icons.sh` redraws the icons of all platforms from `lib/ui/mark.dart`.
 - Helper programs live in `<state folder>/tools`: yt-dlp as one file, ffmpeg in `ffmpeg-build/` (Windows and Linux only,
   `Core.getTool`). `engine/lib/src/net/windows.dart` is the Windows policy that keeps Wi-Fi next to a cable.
+- Every datagram goes out through `engine/lib/src/net/outbox.dart`. A socket on Windows sends one at a time, and
+  Dart's `send` answers 0 for the next one, which used to lose it. Never call `send` on a datagram socket twice in a row.
+- `close()` on a socket does not wait: the port is taken a moment longer. A test must not open a port to see that it is
+  free and then close it.
 - `docs/FEATURES.md` is the feature plan with what is there, what is partly there and what was never tried for real.
 - `engine/lib/src/core/journal.dart` keeps `journal.log` in the state folder (about 2 MB): starts, states, each entry's log
   lines, network changes, sleep, stalls. Settings, About, "Save a report" hands it out. Ask for that file first when a

@@ -20,6 +20,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../core/xml.dart';
+import 'outbox.dart';
 
 typedef Gateways = Future<List<InternetAddress>> Function();
 
@@ -96,6 +97,7 @@ class _Pmp {
   List<InternetAddress> _to = const [];
   int _op = -1;
   Completer<Datagram?>? _c;
+  final _out = Outbox();
 
   _Pmp(this.s, this.port) {
     s.listen((e) {
@@ -106,6 +108,11 @@ class _Pmp {
         if (_c?.isCompleted == false) _c!.complete(d);
       }
     }, onError: (_) {});
+  }
+
+  void close() {
+    _out.close();
+    s.close();
   }
 
   /// Sends [q] again and again, waiting twice as long each time, for [wait] in total.
@@ -119,11 +126,8 @@ class _Pmp {
     const moment = Duration(milliseconds: 5);
     while (true) {
       for (final a in to) {
-        try {
-          s.send(q, a, port);
-        } on SocketException {
-          // a guessed address that cannot be reached
-        }
+        // a guessed address that cannot be reached throws, and is left out
+        _out.add(() => s.send(q, a, port));
       }
       final left = wait - spent.elapsed;
       final d = await c.future.timeout(step < left ? step : left + moment, onTimeout: () => null);
@@ -267,14 +271,13 @@ class PortMap {
     if (m == null) return;
     try {
       if (m.gateway != null) {
-        final s = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+        final pmp = _Pmp(await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0), pmpPort);
         try {
-          final pmp = _Pmp(s, pmpPort);
           for (final op in [1, 2]) {
             await _pmpMap(pmp, [m.gateway!], op, m.port, 0, 0, patience ~/ 3);
           }
         } finally {
-          s.close();
+          pmp.close();
         }
       } else {
         final http = HttpClient()..connectionTimeout = patience;
@@ -296,9 +299,8 @@ class PortMap {
   Future<_Made?> _natPmp(int port) async {
     var to = await gateways();
     if (to.isEmpty) return null;
-    final s = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    final pmp = _Pmp(await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0), pmpPort);
     try {
-      final pmp = _Pmp(s, pmpPort);
       final udp = await _pmpMap(pmp, to, 1, port, port, lease.inSeconds, patience);
       if (udp == null) return null;
       to = [udp.$1];
@@ -313,7 +315,7 @@ class PortMap {
       final life = Duration(seconds: udp.$3 < tcp.$3 ? udp.$3 : tcp.$3);
       return _Made(port, 'NAT-PMP', tcp.$2, outer, gateway: to.first, life: life);
     } finally {
-      s.close();
+      pmp.close();
     }
   }
 
@@ -390,6 +392,7 @@ class PortMap {
     final found = <Uri>[];
     final first = Completer<void>();
     final socks = <RawDatagramSocket>[];
+    final out = Outbox();
     try {
       for (final a in from) {
         final RawDatagramSocket s;
@@ -419,11 +422,8 @@ class PortMap {
                 'MAN: "ssdp:discover"\r\n'
                 'MX: 1\r\n'
                 'ST: urn:schemas-upnp-org:device:InternetGatewayDevice:$v\r\n\r\n';
-            try {
-              s.send(latin1.encode(q), ssdp, ssdpPort);
-            } on SocketException {
-              // a network without a way there
-            }
+            // a network without a way there throws, and is left out
+            out.add(() => s.send(latin1.encode(q), ssdp, ssdpPort));
           }
         }
         await first.future.timeout(patience ~/ 2, onTimeout: () {});
@@ -431,6 +431,7 @@ class PortMap {
       // a second router gets a moment to answer too
       if (found.isNotEmpty) await Future<void>.delayed(patience ~/ 10);
     } finally {
+      out.close();
       for (final s in socks) {
         s.close();
       }

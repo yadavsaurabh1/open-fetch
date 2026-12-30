@@ -265,6 +265,8 @@ void main() {
       t.start();
       await until('the film', () => t.got >= (1 << 20) + 700 || t.failure != null, why: () => about(t));
       expect(t.failure, null);
+      // the name comes a moment after the last piece: the file is closed and renamed first
+      await until('the film under its own name', () => File('${b.path}/Show/film.bin').existsSync());
       check(b, files, only: ['Show/film.bin']);
       expect(File('${b.path}/Show/Subs/words.txt').existsSync(), false);
       expect(t.got < t.size, true);

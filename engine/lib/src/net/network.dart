@@ -182,17 +182,22 @@ Future<List<Network>> listNetworks() async {
   if (Platform.isAndroid) return androidNetworks;
   if (Platform.isWindows) return _onWindows();
   final from = {sourceFor(_one), sourceFor(_oneV6)};
-  final ports = Platform.isMacOS ? await _hardwarePorts() : null;
-  final routed = ports == null
-      ? defaultRoutes(_text('/proc/net/route'), _text('/proc/net/ipv6_route'))
-      : const <String>{};
-  final out = <Network>[];
+  final found = <(NetworkInterface, List<InternetAddress>)>[];
   for (final i in await NetworkInterface.list()) {
     final addresses = [
       for (final a in i.addresses)
         if (!a.isLinkLocal && !a.isLoopback) a,
     ];
-    if (addresses.isEmpty) continue;
+    if (addresses.isNotEmpty) found.add((i, addresses));
+  }
+  final ports = Platform.isMacOS
+      ? await _macPorts.of([for (final x in found) x.$1.name], DateTime.now().millisecondsSinceEpoch)
+      : null;
+  final routed = ports == null
+      ? defaultRoutes(_text('/proc/net/route'), _text('/proc/net/ipv6_route'))
+      : const <String>{};
+  final out = <Network>[];
+  for (final (i, addresses) in found) {
     final (NetKind, String)? what;
     if (ports != null) {
       final port = ports[i.name];
@@ -250,17 +255,36 @@ NetKind portKind(String port) {
   return const ['ethernet', 'lan', 'thunderbolt'].any(p.contains) ? NetKind.ethernet : NetKind.other;
 }
 
-Map<String, String> _ports = const {};
-int _portsAt = 0;
+final _macPorts = PortNames();
 
-Future<Map<String, String>> _hardwarePorts() async {
-  final now = DateTime.now().millisecondsSinceEpoch;
-  if (now - _portsAt > 30000) {
-    final r = await Process.run('/usr/sbin/networksetup', ['-listallhardwareports']);
-    if (r.exitCode == 0) _ports = parsePorts('${r.stdout}');
-    _portsAt = now;
+/// The names macOS gives its ports. They are asked for again every half minute, and at once when an
+/// interface turns up that the list we kept does not name: a phone that was plugged in a moment ago.
+class PortNames {
+  PortNames([this.ask = _askMac]);
+
+  final Future<String?> Function() ask;
+  Map<String, String> _ports = const {};
+  Map<String, int> _unnamed = const {};
+  int? _at;
+
+  Future<Map<String, String>> of(Iterable<String> interfaces, int now) async {
+    _unnamed = {
+      for (final i in interfaces)
+        if (!_ports.containsKey(i) && !_tunnel(i)) i: _unnamed[i] ?? now,
+    };
+    final at = _at;
+    if (at == null || now - at > 30000 || _unnamed.values.any((since) => now - since < 15000)) {
+      final s = await ask();
+      if (s != null) _ports = parsePorts(s);
+      _at = now;
+    }
+    return _ports;
   }
-  return _ports;
+
+  static Future<String?> _askMac() async {
+    final r = await Process.run('/usr/sbin/networksetup', ['-listallhardwareports']);
+    return r.exitCode == 0 ? '${r.stdout}' : null;
+  }
 }
 
 Map<String, String> parsePorts(String s) => {
